@@ -10,7 +10,8 @@
     <string name="running_latest_version">최신 버전</string>
     <string name="shizuku_service_running">Shizuku 실행 중</string>
     <string name="shizuku_permission_granted">Shizuku 권한 허용</string>
-    <string name="persist_config">재부팅 후 설정 유지 (적용 실패 시 끄기)</string>
+    <string name="persist_config">Android에 설정 유지 요청 (적용 실패 시 끄기)</string>
+    <string name="reapply_config">재부팅 등으로 설정이 초기화되면 자동으로 다시 적용 (모든 SIM)</string>
     <string name="config_apply_failed">통신사 설정 적용 실패: %1$s</string>
     <string name="apply_result">최근 변경</string>
     <string name="apply_result_state">통신사 설정</string>

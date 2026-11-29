@@ -116,7 +116,7 @@ English version available [here](https://github.com/kyujin-cho/pixel-volte-patch
 
 ### 해당 패치는 재부팅 시마다 다시 실행하여야 하나요?
 
-- 장치가 Android 16 QPR2 Beta 3 이상의 소프트웨어 버전에서 작동할 경우: [네](https://github.com/kyujin-cho/pixel-volte-patch/issues/398).
+- 장치가 Android 16 QPR2 Beta 3 이상의 소프트웨어 버전에서 작동할 경우: Android가 재부팅할 때마다 설정을 잊어버립니다 ([#398](https://github.com/kyujin-cho/pixel-volte-patch/issues/398)). 최근 Pixel 업데이트는 시스템 앱이 아니면 (루트 포함) 설정 유지 요청을 거부합니다. "재부팅 등으로 설정이 초기화되면 자동으로 다시 적용" 옵션이 켜져 있으면 (기본값, 모든 SIM에 공통인 하나의 설정으로 각 SIM 설정 화면에 표시됩니다), Pixel IMS가 SIM별로 변경한 설정을 기억해 두었다가 재부팅 후 Shizuku가 실행되면, 그리고 전화 서비스가 재시작될 때마다 자동으로 다시 적용합니다. 재부팅 후 Shizuku는 여전히 직접 실행해야 합니다 (루트 또는 무선 디버깅의 Shizuku "부팅 시 시작" 기능을 쓰는 경우 제외). 이 기능이 없던 이전 버전에서 바꾼 설정은 기억되어 있지 않으니 한 번 더 토글해 주세요.
 - 그렇지 않을 경우: 아니오.
 
 ### 해당 패치는 시스템 업데이트 시마다 다시 실행하여야 하나요?

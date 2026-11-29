@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.navigation.NavController
 import dev.bluehouse.enablevolte.ApplyResultTracker
 import dev.bluehouse.enablevolte.CarrierModer
+import dev.bluehouse.enablevolte.ConfigReapplier
 import dev.bluehouse.enablevolte.R
 import dev.bluehouse.enablevolte.ShizukuStatus
 import dev.bluehouse.enablevolte.SubscriptionModer
@@ -42,7 +43,9 @@ import dev.bluehouse.enablevolte.components.UserAgentPropertyView
 import dev.bluehouse.enablevolte.configDumpRoute
 import dev.bluehouse.enablevolte.configEditRoute
 import dev.bluehouse.enablevolte.isConfigPersistent
+import dev.bluehouse.enablevolte.isReapplyEnabled
 import dev.bluehouse.enablevolte.setConfigPersistent
+import dev.bluehouse.enablevolte.setReapplyEnabled
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,6 +77,7 @@ fun Config(
     val cannotFindKeyText = stringResource(R.string.cannot_find_key)
     var configurable by rememberSaveable { mutableStateOf(false) }
     var configPersistent by remember { mutableStateOf(isConfigPersistent(context)) }
+    var reapplyEnabled by remember { mutableStateOf(isReapplyEnabled(context)) }
     var voLTEEnabled by rememberSaveable { mutableStateOf(false) }
     var voLTEProvisioned by rememberSaveable { mutableStateOf(false) }
     var voLTEProvisioningSkipped by rememberSaveable { mutableStateOf(false) }
@@ -179,6 +183,18 @@ fun Config(
         }
     }
 
+    // A background re-apply (ConfigReapplier) changed the config under this page: show it.
+    val reapplyRevision = ConfigReapplier.revision.intValue
+    LaunchedEffect(reapplyRevision) {
+        if (reapplyRevision > 0 && configurable) {
+            try {
+                withContext(Dispatchers.Default) { loadFlags() }
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Failed to reload flags after a re-apply", e)
+            }
+        }
+    }
+
     if (loading) {
         InfiniteLoadingDialog()
     } else {
@@ -189,6 +205,10 @@ fun Config(
                 BooleanPropertyView(label = stringResource(R.string.persist_config), toggled = configPersistent) {
                     configPersistent = !configPersistent
                     setConfigPersistent(context, configPersistent)
+                }
+                BooleanPropertyView(label = stringResource(R.string.reapply_config), toggled = reapplyEnabled) {
+                    reapplyEnabled = !reapplyEnabled
+                    setReapplyEnabled(context, reapplyEnabled)
                 }
 
                 HeaderText(text = stringResource(R.string.feature_toggles))

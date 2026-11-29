@@ -24,9 +24,11 @@ import rikka.shizuku.ShizukuBinderWrapper
 import java.lang.reflect.InvocationTargetException
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
+import java.util.concurrent.ConcurrentHashMap
 
 object InterfaceCache {
-    val cache = HashMap<String, IInterface>()
+    // Read and written from the main thread, coroutine dispatchers and background threads.
+    val cache = ConcurrentHashMap<String, IInterface>()
 }
 
 private const val PREFS_NAME = "settings"
@@ -105,13 +107,23 @@ open class Moder {
 
     protected inline fun <reified T : IInterface> loadCachedInterface(interfaceLoader: () -> T): T {
         InterfaceCache.cache[T::class.java.name]?.let {
-            return it as T
-        } ?: run {
+            // A cached proxy dies with its service process (e.g. com.android.phone restarting);
+            // look the service up again instead of calling into the dead one.
+            if (it.asBinder().isBinderAlive) {
+                return it as T
+            }
+            InterfaceCache.cache.remove(T::class.java.name)
+        }
+        run {
             val i = interfaceLoader()
             InterfaceCache.cache[T::class.java.name] = i
             return i
         }
     }
+
+    // IllegalStateException is what callers already treat as "not available right now" (it is
+    // also what Shizuku throws without a binder), e.g. while com.android.phone is restarting.
+    protected fun serviceUnavailable(name: String) = IllegalStateException("System service $name is not available")
 
     protected val carrierConfigLoader: ICarrierConfigLoader
         get() =
@@ -124,7 +136,7 @@ open class Moder {
                             .get()
                     } catch (_: NoClassDefFoundError) {
                         ServiceManager.getService(Context.CARRIER_CONFIG_SERVICE)
-                    }!!,
+                    } ?: throw serviceUnavailable(Context.CARRIER_CONFIG_SERVICE),
                 ),
             )
 
@@ -139,7 +151,7 @@ open class Moder {
                             .get()
                     } catch (_: NoClassDefFoundError) {
                         ServiceManager.getService(Context.TELEPHONY_SERVICE)
-                    }!!,
+                    } ?: throw serviceUnavailable(Context.TELEPHONY_SERVICE),
                 ),
             )
 
@@ -165,7 +177,7 @@ open class Moder {
                             .get()
                     } catch (_: NoClassDefFoundError) {
                         ServiceManager.getService("isub")
-                    }!!,
+                    } ?: throw serviceUnavailable("isub"),
                 ),
             )
 }
@@ -271,6 +283,8 @@ class SubscriptionModer(
     private fun overrideConfigUsingBroker(
         bundle: Bundle?,
         configPersistent: Boolean,
+        quiet: Boolean,
+        onFinished: (String?) -> Unit,
     ) {
         val arg =
             bundle ?: run {
@@ -281,13 +295,18 @@ class SubscriptionModer(
         arg.putInt(BROKER_ARG_SUB_ID, subscriptionId)
         arg.putBoolean(BROKER_ARG_PERSISTENT, configPersistent)
 
-        BrokerRunner.enqueue(context, subscriptionId, arg)
+        BrokerRunner.enqueue(context, subscriptionId, arg, quiet, onFinished)
     }
 
     /** Records the outcome of a change that did not go through the broker. */
-    private fun recordDirectResult(failure: Throwable?) {
+    private fun recordDirectResult(
+        failure: Throwable?,
+        onFinished: (String?) -> Unit,
+    ) {
+        val error = failure?.let { it.message ?: it.javaClass.simpleName }
         ApplyResultTracker.onApplyStarted(subscriptionId)
-        ApplyResultTracker.onApplyFinished(context, subscriptionId, failure?.let { it.message ?: it.javaClass.simpleName })
+        ApplyResultTracker.onApplyFinished(context, subscriptionId, error)
+        onFinished(error)
     }
 
     private fun reportOverrideFailure(failure: Throwable) {
@@ -299,11 +318,33 @@ class SubscriptionModer(
     }
 
     private fun overrideConfig(bundle: Bundle?) {
+        // Remember the change, so ConfigReapplier can apply it again once the system forgets it;
+        // a change that fails is taken back out of the store.
+        val token = ConfigReapplier.record(context, subscriptionId, bundle)
+        this.applyOverride(bundle, quiet = false) { error -> ConfigReapplier.onRecordedApplyFinished(context, token, error) }
+    }
+
+    /**
+     * Applies the overrides ConfigReapplier stored, without recording them again and without a
+     * Toast on failure. [onFinished] gets the error (null on success).
+     */
+    fun reapplyOverrides(
+        bundle: Bundle,
+        onFinished: (String?) -> Unit,
+    ) {
+        this.applyOverride(bundle, quiet = true, onFinished)
+    }
+
+    private fun applyOverride(
+        bundle: Bundle?,
+        quiet: Boolean,
+        onFinished: (String?) -> Unit,
+    ) {
         if (Build.VERSION.SDK_INT < VERSION_CODES.Q) {
             // ICarrierConfigLoader has no overrideConfig before Android 10.
             val failure = UnsupportedOperationException("overrideConfig is not available before Android 10")
-            reportOverrideFailure(failure)
-            recordDirectResult(failure)
+            if (!quiet) reportOverrideFailure(failure)
+            recordDirectResult(failure, onFinished)
             return
         }
         val configPersistent = isConfigPersistent(context)
@@ -311,7 +352,7 @@ class SubscriptionModer(
             val failure: Throwable =
                 try {
                     this.overrideConfigDirectly(bundle, configPersistent)
-                    recordDirectResult(null)
+                    recordDirectResult(null, onFinished)
                     return
                 } catch (e: SecurityException) {
                     e
@@ -321,13 +362,13 @@ class SubscriptionModer(
                     e
                 }
             if (!canUseBroker) {
-                reportOverrideFailure(failure)
-                recordDirectResult(failure)
+                if (quiet) Log.e(TAG, "Failed to override carrier config", failure) else reportOverrideFailure(failure)
+                recordDirectResult(failure, onFinished)
                 return
             }
             Log.w(TAG, "Direct overrideConfig failed, falling back to the broker", failure)
         }
-        this.overrideConfigUsingBroker(bundle, configPersistent)
+        this.overrideConfigUsingBroker(bundle, configPersistent, quiet, onFinished)
     }
 
     private fun publishBundle(fn: (Bundle) -> Unit) {
@@ -469,6 +510,9 @@ class SubscriptionModer(
         Log.d(TAG, "Resolving value of key $key")
         return this.config?.get(key)
     }
+
+    /** The live carrier config of this subscription, read once. */
+    fun configSnapshot(): PersistableBundle? = this.config
 
     protected val config: PersistableBundle?
         get() {
