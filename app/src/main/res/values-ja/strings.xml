@@ -10,7 +10,8 @@
   <string name="running_latest_version">最新のバージョンで実行中</string>
   <string name="shizuku_service_running">Shizuku サービスが実行中</string>
   <string name="shizuku_permission_granted">Shizuku の権限を許可</string>
-  <string name="persist_config">再起動後も設定を維持する (設定が適用されない場合はオフにしてください)</string>
+  <string name="persist_config">Android に設定の維持を要求する (設定が適用されない場合はオフにしてください)</string>
+  <string name="reapply_config">Shizuku の起動時に設定を再適用する (再起動後)</string>
   <string name="config_apply_failed">キャリア設定の適用に失敗しました: %1$s</string>
   <string name="apply_result">直近の変更</string>
   <string name="apply_result_state">キャリア設定</string>

@@ -119,7 +119,7 @@ For more information, you can make use of Pixel's internal application. To open 
 
 ### Do I have to do this every time I reboot the phone?
 
-- Devices running **Android 16 QPR2 Beta 3** or newer: [Yes](https://github.com/kyujin-cho/pixel-volte-patch/issues/398).
+- Devices running **Android 16 QPR2 Beta 3** or newer: Android forgets the settings on every reboot ([#398](https://github.com/kyujin-cho/pixel-volte-patch/issues/398)). Recent Pixel updates reject the request to keep them from anything but a system app, root included. With "Re-apply settings when Shizuku starts" turned on (the default, on each SIM's settings page), Pixel IMS remembers the changes you make and applies them again by itself as soon as Shizuku is running after a reboot (or after the phone service restarts). You still need to start Shizuku after each reboot, unless Shizuku starts on boot (root, or Shizuku's "Start on boot" for wireless debugging). Changes made with a version before this feature are not remembered: toggle them once more.
 - Others: No.
 
 ### Do I have to do this after updating my Pixel?

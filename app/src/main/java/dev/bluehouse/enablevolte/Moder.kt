@@ -105,8 +105,14 @@ open class Moder {
 
     protected inline fun <reified T : IInterface> loadCachedInterface(interfaceLoader: () -> T): T {
         InterfaceCache.cache[T::class.java.name]?.let {
-            return it as T
-        } ?: run {
+            // A cached proxy dies with its service process (e.g. com.android.phone restarting);
+            // look the service up again instead of calling into the dead one.
+            if (it.asBinder().isBinderAlive) {
+                return it as T
+            }
+            InterfaceCache.cache.remove(T::class.java.name)
+        }
+        run {
             val i = interfaceLoader()
             InterfaceCache.cache[T::class.java.name] = i
             return i
@@ -299,6 +305,17 @@ class SubscriptionModer(
     }
 
     private fun overrideConfig(bundle: Bundle?) {
+        // Remember the change, so ConfigReapplier can apply it again once the system forgets it.
+        ConfigReapplier.record(context, subscriptionId, bundle)
+        this.applyOverride(bundle)
+    }
+
+    /** Applies the overrides ConfigReapplier stored, without recording them again. */
+    fun reapplyOverrides(bundle: Bundle) {
+        this.applyOverride(bundle)
+    }
+
+    private fun applyOverride(bundle: Bundle?) {
         if (Build.VERSION.SDK_INT < VERSION_CODES.Q) {
             // ICarrierConfigLoader has no overrideConfig before Android 10.
             val failure = UnsupportedOperationException("overrideConfig is not available before Android 10")
@@ -469,6 +486,9 @@ class SubscriptionModer(
         Log.d(TAG, "Resolving value of key $key")
         return this.config?.get(key)
     }
+
+    /** The live carrier config of this subscription, read once. */
+    fun configSnapshot(): PersistableBundle? = this.config
 
     protected val config: PersistableBundle?
         get() {

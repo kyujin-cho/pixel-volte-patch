@@ -10,7 +10,8 @@
     <string name="running_latest_version">正在运行最新版本</string>
     <string name="shizuku_service_running">Shizuku 服务正在运行</string>
     <string name="shizuku_permission_granted">Shizuku 已授权</string>
-    <string name="persist_config">重启后保留设置 (若设置无法生效请关闭)</string>
+    <string name="persist_config">请求 Android 保留设置 (若设置无法生效请关闭)</string>
+    <string name="reapply_config">Shizuku 启动时重新应用设置 (重启后)</string>
     <string name="config_apply_failed">应用运营商配置失败：%1$s</string>
     <string name="apply_result">最近的更改</string>
     <string name="apply_result_state">运营商配置</string>

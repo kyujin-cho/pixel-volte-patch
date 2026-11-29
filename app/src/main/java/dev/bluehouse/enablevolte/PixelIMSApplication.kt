@@ -23,6 +23,8 @@ class PixelIMSApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashReports.collectPreviousExits(this)
+        // Re-applies stored carrier config overrides the system lost (reboot, phone process restart).
+        ConfigReapplier.install(this)
         // A report export only needs to outlive the share it was made for.
         thread(name = "ReportExportCleanup", isDaemon = true) { ReportSharing.clearExport(this) }
     }

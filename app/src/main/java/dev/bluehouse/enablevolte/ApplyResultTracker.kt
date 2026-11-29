@@ -50,7 +50,8 @@ object ApplyResultTracker {
     /** Observed by Compose; written on the main thread only. */
     val statuses = mutableStateMapOf<Int, ApplyStatus>()
 
-    private val pendingApplies = HashMap<Int, Int>()
+    // Written on the main thread; concurrent so isApplying() can be read from ConfigReapplier's thread.
+    private val pendingApplies = ConcurrentHashMap<Int, Int>()
     private val batchErrors = HashMap<Int, String>()
     private val deferredResets = HashSet<Int>()
     private val imsCheckGenerations = ConcurrentHashMap<Int, AtomicInteger>()

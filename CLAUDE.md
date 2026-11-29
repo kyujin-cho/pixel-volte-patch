@@ -74,6 +74,13 @@ JVM unit tests for pure logic live under `app/src/test` and run with `./gradlew 
   - `BrokerRunner` runs one broker instrumentation at a time (consecutive changes of the same SIM are merged) and passes an `IInstrumentationWatcher`, so AMS reports each run's result back to the app
 - `ApplyResultTracker` keeps the per-SIM outcome (applying / applied / failed with reason) and, after each change, polls IMS registration for up to 30 s on a background thread; `restartIMSRegistration()` defers its IMS reset until a pending broker apply finishes. The Config page shows the result in `ApplyResultView`, a constant-height bar pinned below the scrolling toggle list (never inside it, so status updates do not shift the toggles); failures also show a Toast
 
+**2a'. Re-applying overrides after reboot (`ConfigReapplier.kt`, `OverrideSet.kt`)**
+- Recent Pixel builds reject `overrideConfig(persistent = true)` unless the caller is a system app (`SecurityException: overrideConfig with persistent=true only can be invoked by system app`; verified on Android 17 / 2026-11 patch for the broker, shell and root uid 0), so overrides only live as long as `com.android.phone`
+- Every override `SubscriptionModer` writes is recorded per subscription id in `filesDir/overrides/<subId>.txt` (`OverrideSet` text codec, pure and unit tested); clearing all overrides deletes the file. `reapplyOverrides()` applies a stored set without recording it again
+- `ConfigReapplier.requestReapply` (single background thread) compares the stored values with the live config and, for active subscriptions that differ, re-applies the whole stored set and resets IMS. Triggers: the sticky Shizuku binder listener installed in `PixelIMSApplication` (Shizuku started after boot, app start) and `ConfigReapplyReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `CARRIER_CONFIG_CHANGED`, which also fires after a phone process restart)
+- Loop guard: the live-value comparison (our own re-apply's broadcast finds everything matching) plus `ReapplyGuard` (at most 3 re-applies that do not stick per boot per subscription, 30 s apart; reset when a check finds the overrides in place; state in the `config_reapply` prefs). The user can turn it off on the Config page (`isReapplyEnabled`, default on)
+- Runs without `HomeActivity`, so it adds the hidden API exemptions itself. `Moder.loadCachedInterface` drops cached Binder proxies whose process died (the phone process restarting would otherwise leave dead `isub`/`carrier_config` proxies)
+
 **2b. System diagnostics (`diagnostics/`, `PrivilegedService.kt`)**
 - `IPrivilegedService.collectDiagnostics(source, fd)` runs one fixed command as shell (`ShellDiagnostics`: `logcat -d -b main,system,radio`, `dumpsys dropbox --print data_app_anr|data_app_crash`), each bounded by a 15 s timeout and a tail size cap (logcat 2 MiB, dropbox 1 MiB after keeping only this app's entries). Output streams through a pipe the app passes in, never as one Binder parcel (#488)
 - `SystemDiagnostics` is the app-side API: `availability()` (main-thread safe) and suspend `collect(context)`, which returns `Unavailable(reason)` without Shizuku/permission/UserService, else masked per-source files under `cacheDir/system-diagnostics/`. Call it only after explicit user opt-in
@@ -118,14 +125,14 @@ The app primarily modifies these `CarrierConfigManager` keys:
 ## Important Development Notes
 
 ### Hidden API Bypass
-On app startup (`HomeActivity.onCreate`), the app adds hidden API exemptions:
+On app startup (`HomeActivity.onCreate`, the QS tile services, and `ConfigReapplier` for background starts), the app adds hidden API exemptions:
 ```kotlin
 HiddenApiBypass.addHiddenApiExemptions("L") // Classes starting with L
 HiddenApiBypass.addHiddenApiExemptions("I") // Interfaces starting with I
 ```
 
 ### Interface Caching
-The `Moder` class implements `loadCachedInterface()` to cache Binder interfaces and avoid repeated service lookups, improving performance.
+The `Moder` class implements `loadCachedInterface()` to cache Binder interfaces and avoid repeated service lookups, improving performance. A cached interface whose Binder is no longer alive is looked up again.
 
 ### Subscription Handling
 - The app dynamically generates navigation routes based on active SIM subscriptions

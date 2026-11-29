@@ -10,7 +10,8 @@
     <string name="running_latest_version">Up to date</string>
     <string name="shizuku_service_running">Shizuku running</string>
     <string name="shizuku_permission_granted">Shizuku permission</string>
-    <string name="persist_config">Keep settings after reboot (turn off if applying fails)</string>
+    <string name="persist_config">Ask Android to keep settings (turn off if applying fails)</string>
+    <string name="reapply_config">Re-apply settings when Shizuku starts (after reboot)</string>
     <string name="config_apply_failed">Failed to apply carrier config: %1$s</string>
     <string name="apply_result">Last change</string>
     <string name="apply_result_state">Carrier config</string>
