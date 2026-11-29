@@ -33,6 +33,25 @@ object OverrideSet {
         return merged
     }
 
+    /**
+     * Takes a failed change back out of [current]: each key of [changes] that still holds the
+     * failed value goes back to its [previous] value, or is removed if it had none. Keys a later
+     * change has written again are kept.
+     */
+    fun revert(
+        current: Map<String, Any>,
+        previous: Map<String, Any>?,
+        changes: Map<String, Any?>,
+    ): Map<String, Any> {
+        val reverted = LinkedHashMap(current)
+        for ((key, value) in changes) {
+            if (!valuesEqual(reverted[key], value)) continue
+            val before = previous?.get(key)
+            if (before != null) reverted[key] = before else reverted.remove(key)
+        }
+        return reverted
+    }
+
     fun valuesEqual(
         a: Any?,
         b: Any?,
@@ -73,7 +92,8 @@ object OverrideSet {
                         is IntArray -> "ia" to value.joinToString(ITEM_SEPARATOR.toString())
                         is LongArray -> "la" to value.joinToString(ITEM_SEPARATOR.toString())
                         is DoubleArray -> "da" to value.joinToString(ITEM_SEPARATOR.toString())
-                        is Array<*> -> "sa" to value.joinToString(ITEM_SEPARATOR.toString()) { enc(it as String) }
+                        // Count-prefixed: without it [] and [""] would both encode as nothing.
+                        is Array<*> -> "sa" to "${value.size}:" + value.joinToString(ITEM_SEPARATOR.toString()) { enc(it as String) }
                         else -> continue
                     }
                 append(type)
@@ -84,6 +104,17 @@ object OverrideSet {
                     .append('\n')
             }
         }
+
+    // URL-encoded items never contain ':' or ',', so the count and the items split unambiguously.
+    private fun decodeStringArray(raw: String): Array<String> {
+        val colon = raw.indexOf(':')
+        require(colon > 0) { "missing string array count" }
+        val count = raw.substring(0, colon).toInt()
+        val body = raw.substring(colon + 1)
+        val items = if (count == 0) emptyList() else body.split(ITEM_SEPARATOR)
+        require(count >= 0 && items.size == count && (count > 0 || body.isEmpty())) { "string array count mismatch" }
+        return items.map { dec(it) }.toTypedArray()
+    }
 
     /** Parses [encode]'s output; malformed lines are skipped. */
     fun decode(text: String): Map<String, Any> {
@@ -104,9 +135,7 @@ object OverrideSet {
                         "ia" -> items(raw).map { it.toInt() }.toIntArray()
                         "la" -> items(raw).map { it.toLong() }.toLongArray()
                         "da" -> items(raw).map { it.toDouble() }.toDoubleArray()
-                        // An empty string array and an array of one empty string encode the same;
-                        // the empty array is the one the app writes.
-                        "sa" -> items(raw).map { dec(it) }.toTypedArray()
+                        "sa" -> decodeStringArray(raw)
                         else -> continue
                     }
                 values[dec(rawKey)] = value
@@ -142,7 +171,8 @@ object ReapplyGuard {
     ): Boolean {
         if (previous == null || previous.bootCount != bootCount) return true
         if (previous.attempts >= MAX_ATTEMPTS_PER_BOOT) return false
-        // A clock change can move now before the last attempt; treat that as long ago.
+        // Times are SystemClock.elapsedRealtime() within one boot; a stale state from another boot
+        // has a smaller-or-larger value, so treat "now before the last attempt" as long ago.
         return now < previous.lastAttemptAt || now - previous.lastAttemptAt >= MIN_INTERVAL_MS
     }
 

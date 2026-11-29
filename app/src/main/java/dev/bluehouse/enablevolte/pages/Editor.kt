@@ -376,6 +376,9 @@ fun fieldToDataRow(
         }
     } catch (e: NullPointerException) {
         return DataRow(field, null)
+    } catch (e: IllegalStateException) {
+        // The telephony service went away (e.g. com.android.phone restarting).
+        return DataRow(field, null)
     }
 }
 

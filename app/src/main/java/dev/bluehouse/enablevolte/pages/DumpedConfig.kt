@@ -85,6 +85,8 @@ fun DumpedConfig(
                         }
                     } catch (e: NullPointerException) {
                         "${it.name}: null"
+                    } catch (e: IllegalStateException) {
+                        "${it.name}: null"
                     }
                 }
             dumpedConfig = sb.joinToString("\n")

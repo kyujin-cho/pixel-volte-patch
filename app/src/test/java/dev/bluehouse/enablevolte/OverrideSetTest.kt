@@ -49,6 +49,29 @@ class OverrideSetTest {
     }
 
     @Test
+    fun revertRestoresPreviousValuesAndDropsNewKeys() {
+        val previous = mapOf("a" to true, "keep" to 1)
+        val changes = mapOf<String, Any?>("a" to false, "new" to intArrayOf(1, 2))
+        val current = OverrideSet.merge(previous, changes)
+        assertEquals(previous, OverrideSet.revert(current, previous, changes))
+    }
+
+    @Test
+    fun revertKeepsKeysWrittenAgainByALaterChange() {
+        val previous = mapOf<String, Any>("a" to true)
+        val changes = mapOf<String, Any?>("a" to false)
+        // A later change set "a" to "later" before the failure was reported.
+        val current = mapOf<String, Any>("a" to "later")
+        assertEquals(current, OverrideSet.revert(current, previous, changes))
+    }
+
+    @Test
+    fun revertWithoutPreviousStoreRemovesTheChange() {
+        val changes = mapOf<String, Any?>("a" to true)
+        assertEquals(emptyMap<String, Any>(), OverrideSet.revert(mapOf("a" to true), null, changes))
+    }
+
+    @Test
     fun mismatchedKeysComparesArraysByContent() {
         val stored = mapOf("arr" to intArrayOf(1, 2), "flag" to true, "name" to "x", "missing" to 1)
         val live = mapOf<String, Any>("arr" to intArrayOf(1, 2), "flag" to false, "name" to "x")
@@ -60,6 +83,21 @@ class OverrideSetTest {
         assertFalse(OverrideSet.valuesEqual(1, 1L))
         assertFalse(OverrideSet.valuesEqual(intArrayOf(1), longArrayOf(1)))
         assertTrue(OverrideSet.valuesEqual(arrayOf("a"), arrayOf("a")))
+    }
+
+    @Test
+    fun stringArrayWithOneEmptyItemIsNotTheEmptyArray() {
+        val decoded = OverrideSet.decode(OverrideSet.encode(mapOf("one" to arrayOf(""), "none" to emptyArray<String>())))
+        @Suppress("UNCHECKED_CAST")
+        assertArrayEquals(arrayOf(""), decoded["one"] as Array<String>)
+        @Suppress("UNCHECKED_CAST")
+        assertArrayEquals(emptyArray<String>(), decoded["none"] as Array<String>)
+    }
+
+    @Test
+    fun malformedStringArraysAreSkipped() {
+        val text = "sa\tno_count\ta,b\nsa\twrong_count\t3:a,b\nsa\tempty_with_body\t0:a\nsa\tok\t2:a,b\n"
+        assertEquals(listOf("ok"), OverrideSet.decode(text).keys.toList())
     }
 
     @Test

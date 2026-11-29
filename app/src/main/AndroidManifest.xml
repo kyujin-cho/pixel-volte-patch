@@ -74,9 +74,11 @@
             <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
         </service>
 
-        <!-- Re-applies stored carrier config overrides; see ConfigReapplier. -->
+        <!-- Re-applies stored carrier config overrides; ConfigReapplier enables it only while
+             overrides are stored. -->
         <receiver
             android:name=".ConfigReapplyReceiver"
+            android:enabled="false"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

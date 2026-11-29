@@ -41,6 +41,9 @@ object BrokerRunner {
         val context: Context,
         val subId: Int,
         val arguments: Bundle,
+        // Background re-applies (ConfigReapplier) report failures in the log, not as a Toast.
+        val quiet: Boolean,
+        val onFinished: ((String?) -> Unit)?,
     ) {
         val isClear: Boolean get() = arguments.getBoolean(BROKER_ARG_CLEAR)
         val persistent: Boolean get() = arguments.getBoolean(BROKER_ARG_PERSISTENT, true)
@@ -86,19 +89,24 @@ object BrokerRunner {
         }
     }
 
-    /** Queues a broker run for [subId] with the prepared broker [arguments]. */
+    /**
+     * Queues a broker run for [subId] with the prepared broker [arguments]. [onFinished] runs on
+     * the main thread with the run's error (null on success); merged requests share one outcome.
+     */
     fun enqueue(
         context: Context,
         subId: Int,
         arguments: Bundle,
+        quiet: Boolean = false,
+        onFinished: ((String?) -> Unit)? = null,
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             // The queue is confined to the main thread.
-            mainHandler.post { enqueue(context, subId, arguments) }
+            mainHandler.post { enqueue(context, subId, arguments, quiet, onFinished) }
             return
         }
         ApplyResultTracker.onApplyStarted(subId)
-        queue.addLast(Request(context.applicationContext, subId, arguments))
+        queue.addLast(Request(context.applicationContext, subId, arguments, quiet, onFinished))
         scheduleDispatch()
     }
 
@@ -161,10 +169,19 @@ object BrokerRunner {
         val first = run.requests.first()
         if (error != null) {
             Log.e(TAG, "Broker run for subId ${first.subId} failed: $error")
-            val context = first.context
-            Toast.makeText(context, context.getString(R.string.config_apply_failed, error), Toast.LENGTH_LONG).show()
+            if (run.requests.any { !it.quiet }) {
+                val context = first.context
+                Toast.makeText(context, context.getString(R.string.config_apply_failed, error), Toast.LENGTH_LONG).show()
+            }
         }
         run.requests.forEach { ApplyResultTracker.onApplyFinished(it.context, it.subId, error) }
+        run.requests.forEach { request ->
+            try {
+                request.onFinished?.invoke(error)
+            } catch (e: Exception) {
+                Log.w(TAG, "onFinished callback failed", e)
+            }
+        }
         scheduleDispatch()
     }
 

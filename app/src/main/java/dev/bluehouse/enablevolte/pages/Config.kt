@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.navigation.NavController
 import dev.bluehouse.enablevolte.ApplyResultTracker
 import dev.bluehouse.enablevolte.CarrierModer
+import dev.bluehouse.enablevolte.ConfigReapplier
 import dev.bluehouse.enablevolte.R
 import dev.bluehouse.enablevolte.ShizukuStatus
 import dev.bluehouse.enablevolte.SubscriptionModer
@@ -179,6 +180,18 @@ fun Config(
         } else {
             loading = false
             configurable = false
+        }
+    }
+
+    // A background re-apply (ConfigReapplier) changed the config under this page: show it.
+    val reapplyRevision = ConfigReapplier.revision.intValue
+    LaunchedEffect(reapplyRevision) {
+        if (reapplyRevision > 0 && configurable) {
+            try {
+                withContext(Dispatchers.Default) { loadFlags() }
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Failed to reload flags after a re-apply", e)
+            }
         }
     }
 
