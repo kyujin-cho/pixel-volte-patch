@@ -66,11 +66,41 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.lang.reflect.Field
 
-fun getValueTypeFromFieldName(key: String): ValueType {
-    // This Boolean CarrierConfig constant does not use the usual type suffix.
-    if (key == "KEY_IGNORE_DATA_ENABLED_CHANGED_FOR_VIDEO_CALLS") {
-        return ValueType.Bool
+// Editable CarrierConfig keys whose constant name lacks a type suffix. Used only when
+// the current value is absent and its type cannot be derived from the value itself.
+val UNSUFFIXED_KEY_VALUE_TYPES =
+    mapOf(
+        "KEY_AUTO_CANCEL_CS_REJECT_NOTIFICATION" to ValueType.Bool,
+        "KEY_AUTO_RETRY_FAILED_WIFI_EMERGENCY_CALL" to ValueType.Bool,
+        "KEY_CONFIG_WIFI_DISABLE_IN_ECBM" to ValueType.Bool,
+        "KEY_GSM_CDMA_CALLS_CAN_BE_HD_AUDIO" to ValueType.Bool,
+        "KEY_HIDE_ENABLE_2G" to ValueType.Bool,
+        "KEY_IGNORE_DATA_ENABLED_CHANGED_FOR_VIDEO_CALLS" to ValueType.Bool,
+        "KEY_VIDEO_CALLS_CAN_BE_HD_AUDIO" to ValueType.Bool,
+        "KEY_WIFI_CALLS_CAN_BE_HD_AUDIO" to ValueType.Bool,
+        "KEY_WFC_SPN_USE_ROOT_LOCALE" to ValueType.Bool,
+        "KEY_HOTSPOT_MAX_CLIENT_COUNT" to ValueType.Int,
+        "KEY_UNDELIVERED_SMS_MESSAGE_EXPIRATION_TIME" to ValueType.Long,
+        "KEY_CARRIER_DEFAULT_ACTIONS_ON_RESET" to ValueType.StringArray,
+        "KEY_CARRIER_DEFAULT_ACTIONS_ON_DEFAULT_NETWORK_AVAILABLE" to ValueType.StringArray,
+        "KEY_RATCHET_RAT_FAMILIES" to ValueType.StringArray,
+        "KEY_SUGGESTION_SSID_LIST_WITH_MAC_RANDOMIZATION_DISABLED" to ValueType.StringArray,
+    )
+
+fun getValueTypeFromValue(value: Any?): ValueType =
+    when (value) {
+        is Boolean -> ValueType.Bool
+        is Int -> ValueType.Int
+        is Long -> ValueType.Long
+        is String -> ValueType.String
+        is IntArray -> ValueType.IntArray
+        is LongArray -> ValueType.LongArray
+        is BooleanArray -> ValueType.BoolArray
+        is Array<*> -> if (value.isArrayOf<String>()) ValueType.StringArray else ValueType.Unknown
+        else -> ValueType.Unknown
     }
+
+fun getValueTypeFromFieldName(key: String): ValueType {
     val split = key.split("_")
     return when (split.last()) {
         "BOOL", "BOOLEAN" -> ValueType.Bool
@@ -94,6 +124,7 @@ fun getValueTypeFromFieldName(key: String): ValueType {
 abstract class BaseDataRow(
     open val field: Field,
     open val rawValue: Any?,
+    open val valueType: ValueType,
 ) {
     val key: String get() {
         return try {
@@ -104,14 +135,15 @@ abstract class BaseDataRow(
     }
     val fieldName: String get() = this.field.name
 
-    open val fieldType: ValueType get() = getValueTypeFromFieldName(this.fieldName)
+    open val fieldType: ValueType get() = this.valueType
     abstract val typedValue: Any?
 }
 
 data class DataRow(
     override val field: Field,
     override val rawValue: Any?,
-) : BaseDataRow(field, rawValue) {
+    override val valueType: ValueType = getValueTypeFromFieldName(field.name),
+) : BaseDataRow(field, rawValue, valueType) {
     val value: String? get() = this.rawValue?.toString()
 
     override fun toString(): String = this.value ?: "(null)"
@@ -129,7 +161,8 @@ data class DataRow(
 data class ListDataRow(
     override val field: Field,
     override val rawValue: List<Any?>,
-) : BaseDataRow(field, rawValue) {
+    override val valueType: ValueType = getValueTypeFromFieldName(field.name),
+) : BaseDataRow(field, rawValue, valueType) {
     val value: List<String?> get() = this.rawValue.map { it?.toString() }
 
     override fun toString(): String = "[" + this.value.joinToString(",") + "]"
@@ -232,7 +265,7 @@ fun MultiValueEditor(
                     Text("${index + 1}: ")
                     if (index == editIndex) {
                         Box(modifier = Modifier.weight(1f)) {
-                            SingleValueEditor(DataRow(field = data.field, rawValue = it)) { updated ->
+                            SingleValueEditor(DataRow(field = data.field, rawValue = it, valueType = data.valueType)) { updated ->
                                 val newItems = items.replaceAt(editIndex, updated)
                                 data = data.copy(rawValue = newItems)
                             }
@@ -281,43 +314,56 @@ fun fieldToDataRow(
 ): BaseDataRow {
     try {
         val value = field.get(field) as String
-        return when (getValueTypeFromFieldName(field.name)) {
-            ValueType.Int -> DataRow(field, moder.getIntValue(value))
-            ValueType.String -> DataRow(field, moder.getStringValue(value))
+        var valueType = getValueTypeFromFieldName(field.name)
+        if (valueType == ValueType.Unknown) {
+            // The name has no recognised type suffix: use the runtime type of the current value,
+            // falling back to the known unsuffixed keys when the value is absent.
+            val anyVal = moder.getValue(value)
+            valueType =
+                if (anyVal != null) {
+                    getValueTypeFromValue(anyVal)
+                } else {
+                    UNSUFFIXED_KEY_VALUE_TYPES[field.name] ?: ValueType.Unknown
+                }
+            if (valueType == ValueType.Unknown) {
+                return DataRow(field, anyVal?.toString(), valueType)
+            }
+        }
+        return when (valueType) {
+            ValueType.Int -> DataRow(field, moder.getIntValue(value), valueType)
+            ValueType.String -> DataRow(field, moder.getStringValue(value), valueType)
             ValueType.Bool ->
                 DataRow(
                     field,
                     moder.getBooleanValue(value),
+                    valueType,
                 )
-            ValueType.Long -> DataRow(field, moder.getLongValue(value))
+            ValueType.Long -> DataRow(field, moder.getLongValue(value), valueType)
             ValueType.IntArray ->
                 ListDataRow(
                     field,
                     moder.getIntArrayValue(value).toList(),
+                    valueType,
                 )
             ValueType.BoolArray ->
                 ListDataRow(
                     field,
                     moder.getBooleanArrayValue(value).toList(),
+                    valueType,
                 )
             ValueType.StringArray ->
                 ListDataRow(
                     field,
                     moder.getStringArrayValue(value).toList(),
+                    valueType,
                 )
             ValueType.LongArray ->
                 ListDataRow(
                     field,
                     moder.getIntArrayValue(value).toList(),
+                    valueType,
                 )
-            ValueType.Unknown -> {
-                val anyVal = moder.getValue(value)
-                if (anyVal != null) {
-                    DataRow(field, anyVal.toString())
-                } else {
-                    DataRow(field, null)
-                }
-            }
+            ValueType.Unknown -> DataRow(field, null, valueType)
         }
     } catch (e: NullPointerException) {
         return DataRow(field, null)
@@ -467,7 +513,7 @@ fun Editor(subId: Int) {
                         value = row.toString(),
                         labelFontFamily = FontFamily.Monospace,
                         onClick =
-                            if (getValueTypeFromFieldName(row.fieldName) != ValueType.Unknown) {
+                            if (row.fieldType != ValueType.Unknown) {
                                 {
                                     sectionIndexOfEditingData = sectionIndex
                                     rowIndexOfEditingData = sections[sectionIndex].rows.indexOf(row)
