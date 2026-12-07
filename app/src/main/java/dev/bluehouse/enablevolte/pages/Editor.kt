@@ -320,7 +320,7 @@ fun MultiValueEditor(
                     if (index == editIndex) {
                         Box(modifier = Modifier.weight(1f)) {
                             SingleValueEditor(
-                                DataRow(field = data.field, rawValue = it, valueType = elementType),
+                                DataRow(field = data.field, rawValue = it, valueType = data.fieldType),
                                 allowBlank = true,
                             ) { updated ->
                                 applyItems(items.replaceAt(index, updated))
