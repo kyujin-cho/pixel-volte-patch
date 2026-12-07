@@ -100,6 +100,7 @@ fun getValueTypeFromValue(value: Any?): ValueType =
         is BooleanArray -> ValueType.BoolArray
         is Array<*> -> if (value.isArrayOf<String>()) ValueType.StringArray else ValueType.Unknown
         else -> ValueType.Unknown
+    }
 
 fun getValueTypeFromFieldName(key: String): ValueType {
     val split = key.split("_")
