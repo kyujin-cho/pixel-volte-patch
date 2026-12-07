@@ -7,6 +7,10 @@ Due to security measures applied on Android on behalf of Google, you may have to
 
 Refer [here](https://github.com/kyujin-cho/pixel-volte-patch/blob/main/docs/troubleshooting.en.md).
 
+## Reporting bugs
+
+To report a crash, an ANR or another bug, follow the [bug reporting guide](https://github.com/kyujin-cho/pixel-volte-patch/blob/main/docs/bug-reporting.en.md) and use the [bug report form](https://github.com/kyujin-cho/pixel-volte-patch/issues/new?template=bug_report.yml). Logs can contain your IMSI, ICCID, IMEI and phone numbers: remove them before posting.
+
 ## Introduction
 
 This document describes enabling VoLTE support on select Google Pixel devices by using Android's internal `telephony.ICarrierConfigLoader.overrideConfig()`. This patch can be considered as a rootless method of [voenabler](https://github.com/cigarzh/voenabler).
@@ -37,6 +41,7 @@ Carriers which aren't possible for testing by developer but reported as supporte
   - Google Pixel 8
   - Google Pixel 8 Pro
   - Google Pixel Fold
+  - Google Pixel 9 Pro XL
 
 #### Optional
 
@@ -49,34 +54,35 @@ only if installing Shizuku using ADB
 
 [Shizuku](https://shizuku.rikka.app/) makes possible to call internal Android API without root permission by creating a proxy service with ADB user.
 
-1. Install [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) at the Pixel device you're trying to patch.
-   ![image-1](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035249.png)
-2. Open installed applciation.
-   ![image-2](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035312.png)
+1. Install [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) at the Pixel device you're trying to patch.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035249.png">
+2. Open installed applciation.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035312.png">
 
 ### Starting Shizuku without PC (Wi-Fi connection required)
 
-1. Follow the [official guide to start Shizuku using Wifi debugging](https://shizuku.rikka.app/guide/setup/#start-via-wireless-debugging) without needing any external PC, after that you should see something like "Shizuku is running" at your Pixel phone.
-   ![image-4](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035351.png)
+1. Follow the [official guide to start Shizuku using Wifi debugging](https://shizuku.rikka.app/guide/setup/#start-via-wireless-debugging) without needing any external PC, after that you should see something like "Shizuku is running" at your Pixel phone.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035351.png">
 2. Now continue to next section.
 
 ### Starting Shizuku with PC
 
 1. Connect your Pixel phone with PC by following [this description](https://shizuku.rikka.app/guide/setup/#start-by-connecting-to-a-computer).
-2. Start shizuku service by executing `adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh`. You should see something like "Shizuku is running" at your Pixel phone.
-   ![image-3](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot%202023-02-06%20at%203.54.00%20AM.png)
-   ![image-4](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035351.png)
+2. Start shizuku service by executing `adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh`. You should see something like "Shizuku is running" at your Pixel phone.  
+   <img width="974" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot%202023-02-06%20at%203.54.00%20AM.png">
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035351.png">
 3. Now continue to next section.
 
 ### Install Pixel IMS application
 1. As for now, there are two ways to obtain the application. Choose you favourite way and install the application.
    - Via [Play Store](https://play.google.com/store/apps/details?id=dev.bluehouse.enablevolte)
-   - From [Github Releases](https://github.com/kyujin-cho/pixel-volte-patch/releases/download/1.3.1/dev.bluehouse.enablevolte.apk), by downloading APK file
+   - From [Github Releases](https://github.com/kyujin-cho/pixel-volte-patch/releases/download/1.5.0/dev.bluehouse.enablevolte.apk), by downloading APK file
+   - Update prompts come from GitHub Releases. By default only stable releases are offered; beta builds default to the beta channel. Choose the update channel (Stable / Beta) in the Version section of the home screen (hidden for Play Store installs, which update through Google Play).
 2. Start installed application.
-3. Tap "Allow all the time" when seeing prompt asking for Shizuku permission.
-   ![image-5](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-235239.png)
-4. Toggle "Enable VoLTE" to enable VoLTE.
-   ![image-6](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-234343.png)
+3. Tap "Allow all the time" when seeing prompt asking for Shizuku permission.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-235239.png">
+4. Toggle "Enable VoLTE" to enable VoLTE.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-234343.png">
 5. Restart your Pixel phone a couple of times until you can see VoLTE is working.
 
 ### Build application from source
@@ -95,25 +101,25 @@ AYOR. Tested and checked working only with LG U+.
 
 ### How do I know if VoLTE is enabled or not?
 
-`Registered` IMS Status at Home page means VoLTE is activated.
-![image-7](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-234340.png)
+`Registered` IMS Status at Home page means VoLTE is activated.  
+<img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-234340.png">
 
 For more information, you can make use of Pixel's internal application. To open it:
 
-1. Open vanilla Dialer app from your Pixel phone.
-   ![image-8](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035705.png)
-2. Dial `*#*#4636#*#*`.
-   ![image-9](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035701.png)
-3. Tap "Phone information" menu.
-   ![image-10](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035650.png)
-4. Tap triple-dot icon at the upper right screen then select "IMS Service Status" menu.
-   ![image-11](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-030524.png)
-5. You should see `IMS Registration: Registered` if everything's done well.
-   ![image-12](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035645.png)
+1. Open vanilla Dialer app from your Pixel phone.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035705.png">
+2. Dial `*#*#4636#*#*`.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035701.png">
+3. Tap "Phone information" menu.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035650.png">
+4. Tap triple-dot icon at the upper right screen then select "IMS Service Status" menu.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-030524.png">
+5. You should see `IMS Registration: Registered` if everything's done well.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035645.png">
 
 ### Do I have to do this every time I reboot the phone?
 
-- Devices running **Android 16 QPR2 Beta 3** or newer: [Yes](https://github.com/kyujin-cho/pixel-volte-patch/issues/398).
+- Devices running **Android 16 QPR2 Beta 3** or newer: Android forgets the settings on every reboot ([#398](https://github.com/kyujin-cho/pixel-volte-patch/issues/398)). Recent Pixel updates reject the request to keep them from anything but a system app, root included. With "Re-apply settings automatically when Android forgets them" turned on (the default; one switch for all SIMs, shown on every SIM's settings page), Pixel IMS remembers the changes you make on each SIM and applies them again by itself once Shizuku is running after a reboot, and whenever the phone service restarts. You still need to start Shizuku after each reboot, unless Shizuku starts on boot (root, or Shizuku's "Start on boot" for wireless debugging). Changes made with a version before this feature are not remembered: toggle them once more.
 - Others: No.
 
 ### Do I have to do this after updating my Pixel?

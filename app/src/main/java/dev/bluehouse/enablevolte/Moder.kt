@@ -1,33 +1,104 @@
 package dev.bluehouse.enablevolte
 
-import android.app.IActivityManager
-import android.app.UiAutomationConnection
-import android.content.ComponentName
 import android.content.Context
 import android.content.res.Resources
 import android.os.Build
 import android.os.Build.VERSION_CODES
 import android.os.Bundle
+import android.os.Handler
 import android.os.IInterface
+import android.os.Looper
 import android.os.PersistableBundle
 import android.os.ServiceManager
 import android.telephony.CarrierConfigManager
 import android.telephony.SubscriptionInfo
 import android.telephony.TelephonyFrameworkInitializer
 import android.util.Log
+import android.widget.Toast
 import androidx.annotation.RequiresApi
 import com.android.internal.telephony.ICarrierConfigLoader
 import com.android.internal.telephony.IPhoneSubInfo
 import com.android.internal.telephony.ISub
 import com.android.internal.telephony.ITelephony
 import rikka.shizuku.ShizukuBinderWrapper
-import rikka.shizuku.SystemServiceHelper
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
+import java.lang.reflect.InvocationTargetException
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
+import java.util.concurrent.ConcurrentHashMap
 
 object InterfaceCache {
-    val cache = HashMap<String, IInterface>()
+    // Read and written from the main thread, coroutine dispatchers and background threads.
+    val cache = ConcurrentHashMap<String, IInterface>()
+}
+
+private const val PREFS_NAME = "settings"
+private const val KEY_CONFIG_PERSISTENT = "config_persistent"
+private const val KEY_UPDATE_CHANNEL = "update_channel"
+
+val securityPatchDate: LocalDate?
+    get() =
+        try {
+            LocalDate.parse(Build.VERSION.SECURITY_PATCH)
+        } catch (_: DateTimeParseException) {
+            null
+        }
+
+// persistent=true crashes on Android 16 (or later) with the 2025-12 security patch or later
+private val defaultConfigPersistent: Boolean
+    get() {
+        val patchDate = securityPatchDate ?: return true
+        return !(Build.VERSION.SDK_INT >= 36 && !patchDate.isBefore(LocalDate.of(2025, 12, 1)))
+    }
+
+// The broker relies on INSTR_FLAG_NO_RESTART (API 31+); before that, startInstrumentation force-stops the app.
+private val canUseBroker: Boolean
+    get() = Build.VERSION.SDK_INT >= VERSION_CODES.S
+
+// Security patches from 2025-10 reject the direct ICarrierConfigLoader.overrideConfig call from shell.
+private val isBrokerPrimaryPath: Boolean
+    get() {
+        val patchDate = securityPatchDate ?: return false
+        return canUseBroker && !patchDate.isBefore(LocalDate.of(2025, 10, 1))
+    }
+
+const val BROKER_ARG_CLEAR = "moder_clear"
+const val BROKER_ARG_SUB_ID = "moder_subId"
+const val BROKER_ARG_PERSISTENT = "moder_persistent"
+const val BROKER_ARG_UI_AUTOMATION = "moder_ui_automation"
+const val BROKER_RESULT_ERROR = "moder_error"
+
+fun isConfigPersistent(context: Context): Boolean =
+    context
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_CONFIG_PERSISTENT, defaultConfigPersistent)
+
+fun setConfigPersistent(
+    context: Context,
+    persistent: Boolean,
+) {
+    context
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(KEY_CONFIG_PERSISTENT, persistent)
+        .apply()
+}
+
+/** The update channel the user chose, or the default for this build until they do. */
+fun getUpdateChannel(context: Context): UpdateChannel =
+    resolveUpdateChannel(
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_UPDATE_CHANNEL, null),
+        BuildConfig.VERSION_NAME,
+    )
+
+fun setUpdateChannel(
+    context: Context,
+    channel: UpdateChannel,
+) {
+    context
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_UPDATE_CHANNEL, channel.prefValue)
+        .apply()
 }
 
 open class Moder {
@@ -36,13 +107,23 @@ open class Moder {
 
     protected inline fun <reified T : IInterface> loadCachedInterface(interfaceLoader: () -> T): T {
         InterfaceCache.cache[T::class.java.name]?.let {
-            return it as T
-        } ?: run {
+            // A cached proxy dies with its service process (e.g. com.android.phone restarting);
+            // look the service up again instead of calling into the dead one.
+            if (it.asBinder().isBinderAlive) {
+                return it as T
+            }
+            InterfaceCache.cache.remove(T::class.java.name)
+        }
+        run {
             val i = interfaceLoader()
             InterfaceCache.cache[T::class.java.name] = i
             return i
         }
     }
+
+    // IllegalStateException is what callers already treat as "not available right now" (it is
+    // also what Shizuku throws without a binder), e.g. while com.android.phone is restarting.
+    protected fun serviceUnavailable(name: String) = IllegalStateException("System service $name is not available")
 
     protected val carrierConfigLoader: ICarrierConfigLoader
         get() =
@@ -53,9 +134,9 @@ open class Moder {
                             .getTelephonyServiceManager()
                             .carrierConfigServiceRegisterer
                             .get()
-                    } catch (e: NoClassDefFoundError) {
+                    } catch (_: NoClassDefFoundError) {
                         ServiceManager.getService(Context.CARRIER_CONFIG_SERVICE)
-                    }!!,
+                    } ?: throw serviceUnavailable(Context.CARRIER_CONFIG_SERVICE),
                 ),
             )
 
@@ -68,26 +149,22 @@ open class Moder {
                             .getTelephonyServiceManager()
                             .telephonyServiceRegisterer
                             .get()
-                    } catch (e: NoClassDefFoundError) {
+                    } catch (_: NoClassDefFoundError) {
                         ServiceManager.getService(Context.TELEPHONY_SERVICE)
-                    }!!,
+                    } ?: throw serviceUnavailable(Context.TELEPHONY_SERVICE),
                 ),
             )
 
-    protected val phoneSubInfo: IPhoneSubInfo
+    protected val phoneSubInfo: IPhoneSubInfo?
         get() =
-            IPhoneSubInfo.Stub.asInterface(
-                ShizukuBinderWrapper(
-                    try {
-                        TelephonyFrameworkInitializer
-                            .getTelephonyServiceManager()
-                            .phoneSubServiceRegisterer
-                            .get()
-                    } catch (e: NoClassDefFoundError) {
-                        ServiceManager.getService("iphonesubinfo")
-                    }!!,
-                ),
-            )
+            try {
+                TelephonyFrameworkInitializer
+                    .getTelephonyServiceManager()
+                    .phoneSubServiceRegisterer
+                    .get()
+            } catch (_: NoClassDefFoundError) {
+                ServiceManager.getService("iphonesubinfo")
+            }?.let { IPhoneSubInfo.Stub.asInterface(ShizukuBinderWrapper(it)) }
 
     protected val sub: ISub
         get() =
@@ -98,9 +175,9 @@ open class Moder {
                             .getTelephonyServiceManager()
                             .subscriptionServiceRegisterer
                             .get()
-                    } catch (e: NoClassDefFoundError) {
+                    } catch (_: NoClassDefFoundError) {
                         ServiceManager.getService("isub")
-                    }!!,
+                    } ?: throw serviceUnavailable("isub"),
                 ),
             )
 }
@@ -112,7 +189,7 @@ class CarrierModer(
         val sub = this.loadCachedInterface { sub }
         return try {
             sub.getActiveSubscriptionInfoForSimSlotIndex(index, null, null)
-        } catch (e: NoSuchMethodError) {
+        } catch (_: NoSuchMethodError) {
             val getActiveSubscriptionInfoForSimSlotIndexMethod =
                 sub.javaClass.getMethod(
                     "getActiveSubscriptionInfoForSimSlotIndex",
@@ -126,11 +203,11 @@ class CarrierModer(
     val subscriptions: List<SubscriptionInfo>
         get() {
             val sub = this.loadCachedInterface { sub }
-            try {
-                return sub.getActiveSubscriptionInfoList(null, null, true) ?: emptyList()
-            } catch (e: NoSuchMethodError) {
-            }
             return try {
+                sub.getActiveSubscriptionInfoList(null, null, true) ?: emptyList()
+            } catch (_: NoSuchMethodError) {
+                null
+            } ?: try {
                 val getActiveSubscriptionInfoListMethod =
                     sub.javaClass.getMethod(
                         "getActiveSubscriptionInfoList",
@@ -138,7 +215,7 @@ class CarrierModer(
                         String::class.java,
                     )
                 (getActiveSubscriptionInfoListMethod.invoke(sub, null, null) as? List<SubscriptionInfo>) ?: emptyList()
-            } catch (e: NoSuchMethodException) {
+            } catch (_: NoSuchMethodException) {
                 val getActiveSubscriptionInfoListMethod =
                     sub.javaClass.getMethod(
                         "getActiveSubscriptionInfoList",
@@ -167,60 +244,131 @@ class SubscriptionModer(
     val subscriptionId: Int,
 ) : Moder() {
     @Suppress("ktlint:standard:property-naming")
-    private val TAG = "CarrierModer"
+    private val TAG = "SubscriptionModer"
 
-    private fun overrideConfigDirectly(bundle: Bundle?) {
-        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
-        if (bundle != null) {
-            val args = toPersistableBundle(bundle)
-            iCclInstance.overrideConfig(subscriptionId, args, true)
-        } else {
-            iCclInstance.overrideConfig(subscriptionId, null, true)
+    init {
+        // Bind the UserService ahead of the first toggle when the broker is the primary path:
+        // binding is asynchronous and toggles run on the main thread, so they cannot wait for it.
+        if (isBrokerPrimaryPath) {
+            PrivilegedServiceClient.ensureBound()
         }
     }
 
-    private fun overrideConfigUsingBroker(bundle: Bundle?) {
-        val am =
-            IActivityManager.Stub.asInterface(
-                ShizukuBinderWrapper(
-                    SystemServiceHelper.getSystemService(Context.ACTIVITY_SERVICE),
-                ),
-            )
+    private fun overrideConfigDirectly(
+        bundle: Bundle?,
+        configPersistent: Boolean,
+    ) {
+        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
+        val args = bundle?.let(::toPersistableBundle)
 
+        try {
+            iCclInstance.overrideConfig(subscriptionId, args, configPersistent)
+        } catch (_: NoSuchMethodError) {
+            // SDK 29 only has the two-arg overload, which never persists (SDK 30+ has the three-arg one).
+            val overrideConfigMethod =
+                iCclInstance.javaClass.getMethod(
+                    "overrideConfig",
+                    Int::class.javaPrimitiveType,
+                    PersistableBundle::class.java,
+                )
+            try {
+                overrideConfigMethod.invoke(iCclInstance, subscriptionId, args)
+            } catch (e: InvocationTargetException) {
+                // Unwrap so callers see the real failure (e.g. SecurityException) instead of the reflection wrapper.
+                throw e.cause ?: e
+            }
+        }
+    }
+
+    private fun overrideConfigUsingBroker(
+        bundle: Bundle?,
+        configPersistent: Boolean,
+        quiet: Boolean,
+        onFinished: (String?) -> Unit,
+    ) {
         val arg =
             bundle ?: run {
                 val empty = Bundle()
-                empty.putBoolean("moder_clear", true)
+                empty.putBoolean(BROKER_ARG_CLEAR, true)
                 empty
             }
-        arg.putInt("moder_subId", subscriptionId)
+        arg.putInt(BROKER_ARG_SUB_ID, subscriptionId)
+        arg.putBoolean(BROKER_ARG_PERSISTENT, configPersistent)
 
-        am.startInstrumentation(
-            ComponentName(context, Class.forName("dev.bluehouse.enablevolte.BrokerInstrumentation")),
-            null,
-            8,
-            arg,
-            null,
-            UiAutomationConnection(),
-            0,
-            null,
-        )
+        BrokerRunner.enqueue(context, subscriptionId, arg, quiet, onFinished)
+    }
+
+    /** Records the outcome of a change that did not go through the broker. */
+    private fun recordDirectResult(
+        failure: Throwable?,
+        onFinished: (String?) -> Unit,
+    ) {
+        val error = failure?.let { it.message ?: it.javaClass.simpleName }
+        ApplyResultTracker.onApplyStarted(subscriptionId)
+        ApplyResultTracker.onApplyFinished(context, subscriptionId, error)
+        onFinished(error)
+    }
+
+    private fun reportOverrideFailure(failure: Throwable) {
+        Log.e(TAG, "Failed to override carrier config", failure)
+        val message = context.getString(R.string.config_apply_failed, failure.message ?: failure.javaClass.simpleName)
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun overrideConfig(bundle: Bundle?) {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val cal = Calendar.getInstance()
-        val securityPatchDate = sdf.parse(Build.VERSION.SECURITY_PATCH)
-        if (securityPatchDate == null) {
-            this.overrideConfigDirectly(bundle)
-        } else {
-            cal.time = securityPatchDate
-            if (cal.get(Calendar.YEAR) > 2025 || (cal.get(Calendar.YEAR) == 2025 && cal.get(Calendar.MONTH) >= 9)) {
-                this.overrideConfigUsingBroker(bundle)
-            } else {
-                this.overrideConfigDirectly(bundle)
-            }
+        // Remember the change, so ConfigReapplier can apply it again once the system forgets it;
+        // a change that fails is taken back out of the store.
+        val token = ConfigReapplier.record(context, subscriptionId, bundle)
+        this.applyOverride(bundle, quiet = false) { error -> ConfigReapplier.onRecordedApplyFinished(context, token, error) }
+    }
+
+    /**
+     * Applies the overrides ConfigReapplier stored, without recording them again and without a
+     * Toast on failure. [onFinished] gets the error (null on success).
+     */
+    fun reapplyOverrides(
+        bundle: Bundle,
+        onFinished: (String?) -> Unit,
+    ) {
+        this.applyOverride(bundle, quiet = true, onFinished)
+    }
+
+    private fun applyOverride(
+        bundle: Bundle?,
+        quiet: Boolean,
+        onFinished: (String?) -> Unit,
+    ) {
+        if (Build.VERSION.SDK_INT < VERSION_CODES.Q) {
+            // ICarrierConfigLoader has no overrideConfig before Android 10.
+            val failure = UnsupportedOperationException("overrideConfig is not available before Android 10")
+            if (!quiet) reportOverrideFailure(failure)
+            recordDirectResult(failure, onFinished)
+            return
         }
+        val configPersistent = isConfigPersistent(context)
+        if (!isBrokerPrimaryPath) {
+            val failure: Throwable =
+                try {
+                    this.overrideConfigDirectly(bundle, configPersistent)
+                    recordDirectResult(null, onFinished)
+                    return
+                } catch (e: SecurityException) {
+                    e
+                } catch (e: NoSuchMethodError) {
+                    e
+                } catch (e: NoSuchMethodException) {
+                    e
+                }
+            if (!canUseBroker) {
+                if (quiet) Log.e(TAG, "Failed to override carrier config", failure) else reportOverrideFailure(failure)
+                recordDirectResult(failure, onFinished)
+                return
+            }
+            Log.w(TAG, "Direct overrideConfig failed, falling back to the broker", failure)
+        }
+        this.overrideConfigUsingBroker(bundle, configPersistent, quiet, onFinished)
     }
 
     private fun publishBundle(fn: (Bundle) -> Unit) {
@@ -297,127 +445,96 @@ class SubscriptionModer(
         this.overrideConfig(null)
     }
 
+    /**
+     * Resets IMS and then checks the registration in the background. When a change of this
+     * subscription is still being applied by the broker, the reset is deferred until it finishes,
+     * so IMS re-registers with the new config.
+     */
     fun restartIMSRegistration() {
-        val telephony = this.loadCachedInterface { telephony }
-        val sub = this.loadCachedInterface { sub }
-        telephony.resetIms(sub.getSlotIndex(this.subscriptionId))
+        if (ApplyResultTracker.deferImsResetIfApplying(subscriptionId)) return
+        resetIms()
+        ApplyResultTracker.startImsCheck(context, subscriptionId, resetIms = false, waitForReset = true)
     }
 
-    fun getStringValue(key: String): String? {
-        Log.d(TAG, "Resolving string value of key $key")
-        val subscriptionId = this.subscriptionId
-        if (subscriptionId < 0) {
-            return ""
+    fun resetIms() {
+        val telephony = this.loadCachedInterface { telephony }
+        try {
+            telephony.resetIms(this.simSlotIndex)
+        } catch (_: NoSuchMethodError) {
+            telephony.disableIms(this.simSlotIndex)
+            telephony.enableIms(this.simSlotIndex)
         }
-        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
+    }
 
-        val config = this.getConfigForSubId(iCclInstance, subscriptionId)
-        return config?.getString(key)
+    fun getStringValue(key: String): String {
+        Log.d(TAG, "Resolving string value of key $key")
+        return this.config?.getString(key) ?: ""
     }
 
     fun getBooleanValue(key: String): Boolean {
         Log.d(TAG, "Resolving boolean value of key $key")
-        val subscriptionId = this.subscriptionId
-        if (subscriptionId < 0) {
-            return false
-        }
-        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
-
-        val config = this.getConfigForSubId(iCclInstance, subscriptionId)
-        return config?.getBoolean(key) ?: false
+        return this.config?.getBoolean(key) ?: false
     }
 
     fun getIntValue(key: String): Int {
         Log.d(TAG, "Resolving integer value of key $key")
-        val subscriptionId = this.subscriptionId
-        if (subscriptionId < 0) {
-            return -1
-        }
-        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
-
-        val config = this.getConfigForSubId(iCclInstance, subscriptionId)
-        return config?.getInt(key) ?: -1
+        return this.config?.getInt(key) ?: -1
     }
 
     fun getLongValue(key: String): Long {
         Log.d(TAG, "Resolving long value of key $key")
-        val subscriptionId = this.subscriptionId
-        if (subscriptionId < 0) {
-            return -1
-        }
-        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
-
-        val config = this.getConfigForSubId(iCclInstance, subscriptionId)
-        return config?.getLong(key) ?: -1L
+        return this.config?.getLong(key) ?: -1L
     }
 
     fun getBooleanArrayValue(key: String): BooleanArray {
         Log.d(TAG, "Resolving boolean array value of key $key")
-        val subscriptionId = this.subscriptionId
-        if (subscriptionId < 0) {
-            return booleanArrayOf()
-        }
-        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
-
-        val config = this.getConfigForSubId(iCclInstance, subscriptionId)
-        return config?.getBooleanArray(key) ?: BooleanArray(0)
+        return this.config?.getBooleanArray(key) ?: BooleanArray(0)
     }
 
     fun getIntArrayValue(key: String): IntArray {
-        Log.d(TAG, "Resolving integer value of key $key")
-        val subscriptionId = this.subscriptionId
-        if (subscriptionId < 0) {
-            return intArrayOf()
-        }
-        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
+        Log.d(TAG, "Resolving integer array value of key $key")
+        return this.config?.getIntArray(key) ?: IntArray(0)
+    }
 
-        val config = this.getConfigForSubId(iCclInstance, subscriptionId)
-        return config?.getIntArray(key) ?: IntArray(0)
+    fun getLongArrayValue(key: String): LongArray {
+        Log.d(TAG, "Resolving long array value of key $key")
+        return this.config?.getLongArray(key) ?: LongArray(0)
     }
 
     fun getStringArrayValue(key: String): Array<String> {
         Log.d(TAG, "Resolving string array value of key $key")
-        val subscriptionId = this.subscriptionId
-        if (subscriptionId < 0) {
-            return arrayOf()
-        }
-        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
-
-        val config = this.getConfigForSubId(iCclInstance, subscriptionId)
-        return config?.getStringArray(key) ?: emptyArray()
+        return this.config?.getStringArray(key) ?: emptyArray()
     }
 
     fun getValue(key: String): Any? {
         Log.d(TAG, "Resolving value of key $key")
-        val subscriptionId = this.subscriptionId
-        if (subscriptionId < 0) {
-            return null
-        }
-        val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
-
-        val config = this.getConfigForSubId(iCclInstance, subscriptionId)
-        return config?.get(key)
+        return this.config?.get(key)
     }
 
-    fun getConfigForSubId(
-        iCclInstance: ICarrierConfigLoader,
-        subscriptionId: Int,
-    ): PersistableBundle? {
-        try {
-            return iCclInstance.getConfigForSubIdWithFeature(subscriptionId, iCclInstance.defaultCarrierServicePackageName, "")
-        } catch (e: NoSuchMethodError) {
+    /** The live carrier config of this subscription, read once. */
+    fun configSnapshot(): PersistableBundle? = this.config
+
+    protected val config: PersistableBundle?
+        get() {
+            if (this.subscriptionId < 0) {
+                return null
+            }
+            val iCclInstance = this.loadCachedInterface { carrierConfigLoader }
+            return try {
+                iCclInstance.getConfigForSubIdWithFeature(this.subscriptionId, iCclInstance.defaultCarrierServicePackageName, null)
+            } catch (_: NoSuchMethodError) {
+                null
+            } ?: try {
+                iCclInstance.getConfigForSubId(this.subscriptionId, iCclInstance.defaultCarrierServicePackageName)
+            } catch (_: NoSuchMethodError) {
+                val getConfigForSubIdMethod =
+                    iCclInstance.javaClass.getMethod(
+                        "getConfigForSubId",
+                        Int::class.javaPrimitiveType,
+                    )
+                (getConfigForSubIdMethod.invoke(iCclInstance, this.subscriptionId) as? PersistableBundle)
+            }
         }
-        return try {
-            iCclInstance.getConfigForSubId(subscriptionId, iCclInstance.defaultCarrierServicePackageName)
-        } catch (e: NoSuchMethodError) {
-            val getConfigForSubIdMethod =
-                iCclInstance.javaClass.getMethod(
-                    "getConfigForSubId",
-                    Int::class.javaPrimitiveType,
-                )
-            (getConfigForSubIdMethod.invoke(iCclInstance, subscriptionId) as? PersistableBundle)
-        }
-    }
 
     val simSlotIndex: Int
         get() = this.loadCachedInterface { sub }.getSlotIndex(subscriptionId)
@@ -465,8 +582,8 @@ class SubscriptionModer(
     val wfcSpnFormatIndex: Int
         get() = this.getIntValue(CarrierConfigManager.KEY_WFC_SPN_FORMAT_IDX_INT)
 
-    val carrierName: String?
-        get() = this.loadCachedInterface { telephony }.getSubscriptionCarrierName(this.subscriptionId)
+    val carrierName: String
+        get() = this.loadCachedInterface { telephony }.getSubscriptionCarrierName(this.subscriptionId) ?: ""
 
     val showVoWifiIcon: Boolean
         get() = this.getBooleanValue(CarrierConfigManager.KEY_SHOW_WIFI_CALLING_ICON_IN_STATUS_BAR_BOOL)
@@ -524,9 +641,25 @@ class SubscriptionModer(
     val userAgentConfig: String
         get() = this.getStringValue(KEY_IMS_USER_AGENT) ?: ""
 
-    val isIMSRegistered: Boolean
+    /**
+     * true / false when the IMS registration state could be read, or null ("unknown") when no
+     * hidden `ITelephony` variant worked on this build (signature drift, missing method, ...).
+     */
+    val isIMSRegistered: Boolean?
         get() {
             val telephony = this.loadCachedInterface { telephony }
-            return telephony.isImsRegistered(this.subscriptionId)
+            return ImsRegistrationCheck.resolve(
+                listOf(
+                    ImsRegistrationCheck.Step("isImsRegisteredForSubscriber(subId)") {
+                        ImsRegistrationCheck.invokeIntToBoolean(telephony, "isImsRegisteredForSubscriber", this.subscriptionId)
+                    },
+                    // No isImsRegistered(slotIndex) step: it resolves to the same isImsRegistered(int) method,
+                    // so it could only run after the subId call failed at runtime, and would then pass a
+                    // slot index where a subId is expected and report another SIM's state.
+                    ImsRegistrationCheck.Step("isImsRegistered(subId)") {
+                        telephony.isImsRegistered(this.subscriptionId)
+                    },
+                ),
+            ) { step, e -> Log.w(TAG, "IMS registration check via $step failed", e) }
         }
 }

@@ -9,6 +9,10 @@ English version available [here](https://github.com/kyujin-cho/pixel-volte-patch
 
 [이곳](https://github.com/kyujin-cho/pixel-volte-patch/blob/main/docs/troubleshooting.md)을 참조하세요.
 
+## 버그 신고
+
+앱이 멈추거나 종료되는 등 버그를 신고하려면 [버그 신고 가이드](https://github.com/kyujin-cho/pixel-volte-patch/blob/main/docs/bug-reporting.md)를 참고해 [버그 신고 양식](https://github.com/kyujin-cho/pixel-volte-patch/issues/new?template=bug_report.yml)으로 작성해 주세요. 로그에는 IMSI, ICCID, IMEI, 전화번호가 포함될 수 있으니 게시하기 전에 반드시 지워 주세요.
+
 ## 개요
 
 이 문서에서는 Android 내부 API 중 `telephony.ICarrierConfigLoader.overrideConfig()` API를 이용하여 루팅 혹은 부트로더 변조 없이 VoLTE (IMS) 기능을 활성화하는 법에 관해 설명합니다.
@@ -46,32 +50,33 @@ English version available [here](https://github.com/kyujin-cho/pixel-volte-patch
 
 [Shizuku](https://shizuku.rikka.app/) 는 ADB 혹은 루트 권한으로 동작하는 서비스를 통하여 일반적인 경로로는 접근할 수 없는 시스템 API를 호출할 수 있도록 하는 서비스입니다. 이 방법을 사용하기 위해서는 시스템 API의 호출이 필요합니다.
 
-1. VoLTE 패치를 적용할 Pixel 단말기의 Google Play Store 를 실행한 후 [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) 애플리케이션을 설치합니다.
-   ![image-1](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035249.png)
-2. 설치한 Shizuku 애플리케이션을 실행합니다.
-   ![image-2](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035312.png)
+1. VoLTE 패치를 적용할 Pixel 단말기의 Google Play Store 를 실행한 후 [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) 애플리케이션을 설치합니다.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035249.png">
+2. 설치한 Shizuku 애플리케이션을 실행합니다.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035312.png">
 3. Pixel 단말기와 컴퓨터 간 ADB 통신이 가능한 상태로 준비 후 Pixel 단말기와 컴퓨터를 연결합니다. ADB 통신이 가능한 상태로 준비하는 방법에 대해서는 [Shizuku 문서 (영문)](https://shizuku.rikka.app/guide/setup/#start-by-connecting-to-a-computer) 을 참고하세요.
 4. 다음 명령어를 입력하여 Shizuku 서비스를 실행합니다.
-   `adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh`
-   ![image-3](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot%202023-02-06%20at%203.54.00%20AM.png)
+   `adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh`  
+   <img width="974" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot%202023-02-06%20at%203.54.00%20AM.png">
 5. Shizuku 애플리케이션의 화면에 다음과 같은 문구가 표시되는 것을 확인합니다.
-   ```
+   ```  
    Shizuku is running
    Version <임의의 버전 번호>, adb
    ```
-   ![image-4](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035351.png)
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035351.png">
 6. 이제 케이블을 연결한 채로 다음 단계로 이동합니다.
 
 ### Pixel IMS 애플리케이션 설치
 
 1. 현재 다음 두 가지 방법으로 Pixel IMS 앱을 설치할 수 있습니다.
-   - [Github Releases](https://github.com/kyujin-cho/pixel-volte-patch/releases/download/1.3.2/dev.bluehouse.enablevolte.apk) 에서 APK 다운로드 후 설치
+   - [Github Releases](https://github.com/kyujin-cho/pixel-volte-patch/releases/download/1.5.0/dev.bluehouse.enablevolte.apk) 에서 APK 다운로드 후 설치
    - [Play Store](https://play.google.com/store/apps/details?id=dev.bluehouse.enablevolte) 에서 다운로드
+   - 업데이트 알림은 GitHub Releases를 기준으로 합니다. 기본값은 안정 버전만 알리며, 베타 빌드를 사용 중이면 베타 채널이 기본입니다. 홈 화면의 버전 섹션에서 업데이트 채널(안정/베타)을 선택할 수 있습니다. (Play Store 설치본은 Google Play로 업데이트되므로 표시되지 않습니다.)
 2. 설치한 애플리케이션을 실행합니다.
-3. 다음과 같이 Shizuku 권한을 묻는 팝업 창이 뜰 경우 "모든 경우에 허용" 을 선택합니다.
-   ![image-5](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-235239.png)
-4. VoLTE를 활성화 할 SIM의 페이지로 이동합니다. "Enable VoLTE" 토글을 활성화합니다.
-   ![image-6](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-234343.png)
+3. 다음과 같이 Shizuku 권한을 묻는 팝업 창이 뜰 경우 "모든 경우에 허용" 을 선택합니다.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-235239.png">
+4. VoLTE를 활성화 할 SIM의 페이지로 이동합니다. "Enable VoLTE" 토글을 활성화합니다.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-234343.png">
 6. VoLTE가 작동하는 것을 확인할 때 까지 5분 간격으로 2-3회 Pixel 기기를 다시 시작합니다.
 
 ### APK 직접 빌드
@@ -92,26 +97,26 @@ English version available [here](https://github.com/kyujin-cho/pixel-volte-patch
 
 ### VoLTE가 적용되었는지 확인 가능한 방법이 있나요?
 
-애플리케이션의 Home 페이지에서 `IMS Status` 항목이 `Registered`이면 VoLTE가 성공적으로 활성화된 것입니다.
-![image-7](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-234340.png)
+애플리케이션의 Home 페이지에서 `IMS Status` 항목이 `Registered`이면 VoLTE가 성공적으로 활성화된 것입니다.  
+<img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230208-234340.png">
 
 더욱 상세한 정보가 필요할 경우, Pixel 단말기에 내장 제공되는 통신 정보 확인용 내부 애플리케이션을 이용할 수 있습니다.
 
-1. Pixel 단말기의 기본 전화 애플리케이션을 실행합니다.
-   ![image-8](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035705.png)
-2. 키패드에서 `*#*#4636#*#*` 키를 차례대로 입력합니다.
-   ![image-9](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035701.png)
-3. "Phone information" 항목을 터치합니다.
-   ![image-10](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035650.png)
-4. 우측 상단의 삼점 메뉴를 터치 후 "IMS Service Status" 항목을 터치합니다.
-   ![image-11](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-030524.png)
+1. Pixel 단말기의 기본 전화 애플리케이션을 실행합니다.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035705.png">
+2. 키패드에서 `*#*#4636#*#*` 키를 차례대로 입력합니다.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035701.png">
+3. "Phone information" 항목을 터치합니다.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035650.png">
+4. 우측 상단의 삼점 메뉴를 터치 후 "IMS Service Status" 항목을 터치합니다.  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-030524.png">
 5. 다음과 같은 문구가 표시된다면 VoLTE가 활성화 된 것입니다.  
-   `IMS Registration: Registered`
-   ![image-12](https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035645.png)
+   `IMS Registration: Registered`  
+   <img width="360" src="https://github.com/kyujin-cho/pixel-volte-patch/raw/main/assets/Screenshot_20230206-035645.png">
 
 ### 해당 패치는 재부팅 시마다 다시 실행하여야 하나요?
 
-- 장치가 Android 16 QPR2 Beta 3 이상의 소프트웨어 버전에서 작동할 경우: [네](https://github.com/kyujin-cho/pixel-volte-patch/issues/398).
+- 장치가 Android 16 QPR2 Beta 3 이상의 소프트웨어 버전에서 작동할 경우: Android가 재부팅할 때마다 설정을 잊어버립니다 ([#398](https://github.com/kyujin-cho/pixel-volte-patch/issues/398)). 최근 Pixel 업데이트는 시스템 앱이 아니면 (루트 포함) 설정 유지 요청을 거부합니다. "재부팅 등으로 설정이 초기화되면 자동으로 다시 적용" 옵션이 켜져 있으면 (기본값, 모든 SIM에 공통인 하나의 설정으로 각 SIM 설정 화면에 표시됩니다), Pixel IMS가 SIM별로 변경한 설정을 기억해 두었다가 재부팅 후 Shizuku가 실행되면, 그리고 전화 서비스가 재시작될 때마다 자동으로 다시 적용합니다. 재부팅 후 Shizuku는 여전히 직접 실행해야 합니다 (루트 또는 무선 디버깅의 Shizuku "부팅 시 시작" 기능을 쓰는 경우 제외). 이 기능이 없던 이전 버전에서 바꾼 설정은 기억되어 있지 않으니 한 번 더 토글해 주세요.
 - 그렇지 않을 경우: 아니오.
 
 ### 해당 패치는 시스템 업데이트 시마다 다시 실행하여야 하나요?
