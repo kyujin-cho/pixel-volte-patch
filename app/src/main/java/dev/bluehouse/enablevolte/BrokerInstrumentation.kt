@@ -194,6 +194,12 @@ class BrokerInstrumentation : Instrumentation() {
         val persistent = arguments.getBoolean(BROKER_ARG_PERSISTENT, true)
         val useUiAutomation = arguments.getBoolean(BROKER_ARG_UI_AUTOMATION, false)
 
+        // Debug builds only: an uncaught exception on the broker thread, to test that crashes in
+        // the broker path are recorded like any other Java crash of the app process.
+        if (BuildConfig.DEBUG && arguments.getString(BROKER_ARG_DEBUG_CRASH) == "true") {
+            throw IllegalStateException("Debug crash trigger in the broker instrumentation")
+        }
+
         val failure: Throwable? =
             try {
                 if (clear) {

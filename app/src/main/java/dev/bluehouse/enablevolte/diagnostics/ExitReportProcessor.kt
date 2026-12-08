@@ -1,6 +1,7 @@
 package dev.bluehouse.enablevolte.diagnostics
 
 import java.io.InputStream
+import java.io.SequenceInputStream
 import kotlin.math.abs
 
 /**
@@ -31,8 +32,14 @@ interface ExitCursor {
  *
  * A `REASON_CRASH` exit is matched with the stack trace file that [JavaCrashRecorder] wrote
  * just before the process died: same pid within [MATCH_WINDOW_MS], or failing that the nearest
- * file in time within the window. Crash files that match no exit and were written before
- * [processStart] (so not by the current process) become reports on their own.
+ * file in time within the window. Without a matching file the trace is looked up in [crashLog]
+ * (the logcat crash buffer), and failing that the payload explains that no trace exists and
+ * lists the exit record; the payload names its source in its first line ([JavaCrashPayload]).
+ * Crash files that match no exit and were written before [processStart] (so not by the current
+ * process) become reports on their own.
+ *
+ * Exits older than [appUpdatedAt] (the last install or update of the app) ran an earlier install,
+ * so the current app version is not recorded as their version.
  */
 class ExitReportProcessor(
     private val store: CrashReportStore,
@@ -41,6 +48,8 @@ class ExitReportProcessor(
     private val now: Long,
     private val processStart: Long,
     private val maxAgeMs: Long = DEFAULT_MAX_AGE_MS,
+    private val crashLog: CrashLogSource = CrashLogSource.NONE,
+    private val appUpdatedAt: Long? = null,
 ) {
     /** Processes [records] (any order) and returns the reports that were stored. */
     fun process(records: List<ExitRecord>): List<CrashReport> {
@@ -48,21 +57,21 @@ class ExitReportProcessor(
         val pending = pendingCrashes().toMutableList()
         val last = cursor.get()
         for (record in records.filter { it.timestamp > last }.sortedBy { it.timestamp }) {
-            val details = record.details
-            if (details != null && isRecent(record.timestamp) && !store.contains(details.reportId)) {
+            val recorded = record.details
+            if (recorded != null && isRecent(record.timestamp) && !store.contains(recorded.reportId)) {
+                val updatedAfterExit = appUpdatedAt != null && record.timestamp < appUpdatedAt
+                // The version that crashed is unknown when the app was updated since.
+                val details = if (updatedAfterExit) recorded.copy(appVersion = null) else recorded
                 val payload =
                     if (details.kind == ExitKind.JAVA_CRASH) {
-                        matchCrashFile(pending, details)?.let { match ->
-                            pending.remove(match)
-                            openOrNull { match.file.inputStream() }.also { match.file.delete() }
-                        }
+                        javaCrashPayload(pending, details, if (updatedAfterExit) appUpdatedAt else null)
                     } else {
                         openOrNull(record.openTrace)
                     }
                 store.save(details, payload)?.let { stored += it }
-            } else if (details?.kind == ExitKind.JAVA_CRASH) {
+            } else if (recorded?.kind == ExitKind.JAVA_CRASH) {
                 // Already stored or too old: its crash file must not resurface as an orphan.
-                matchCrashFile(pending, details)?.let { match ->
+                matchCrashFile(pending, recorded)?.let { match ->
                     pending.remove(match)
                     match.file.delete()
                 }
@@ -86,6 +95,33 @@ class ExitReportProcessor(
     }
 
     private fun isRecent(timestamp: Long) = now - timestamp <= maxAgeMs
+
+    /** Crash file, else logcat crash buffer, else an explanation; never null. */
+    private fun javaCrashPayload(
+        pending: MutableList<PendingJavaCrash>,
+        details: ExitDetails,
+        updatedAt: Long?,
+    ): InputStream {
+        matchCrashFile(pending, details)?.let { match ->
+            pending.remove(match)
+            val file = openOrNull { match.file.inputStream() }
+            match.file.delete()
+            if (file != null) return SequenceInputStream(JavaCrashPayload.crashFileHeader().byteInputStream(), file)
+        }
+        val log =
+            try {
+                crashLog.read(details.pid, details.timestamp)
+            } catch (_: Exception) {
+                null
+            }
+        val text =
+            if (!log.isNullOrBlank()) {
+                JavaCrashPayload.fromCrashLog(details, log)
+            } else {
+                JavaCrashPayload.missing(details, updatedAt)
+            }
+        return text.byteInputStream()
+    }
 
     private fun matchCrashFile(
         pending: List<PendingJavaCrash>,
