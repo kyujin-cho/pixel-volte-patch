@@ -44,7 +44,10 @@ data class ExitDetails(
     val rssKb: Long? = null,
     /** `ApplicationExitInfo.getStatus()` (signal number for native crashes). */
     val status: Int? = null,
-    /** Version name of the app that recorded the report. */
+    /**
+     * Version of the app that recorded the report, which ran at the exit. Null when the app was
+     * updated after the exit, so the version that exited is unknown.
+     */
     val appVersion: String? = null,
 ) {
     /** Deterministic id, so the same exit can never be stored twice. */

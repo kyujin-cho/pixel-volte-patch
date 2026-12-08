@@ -117,6 +117,8 @@ object CrashReports {
                         pendingCrashes = { JavaCrashRecorder.pending(pendingDir) },
                         now = System.currentTimeMillis(),
                         processStart = processStart,
+                        crashLog = LogcatCrashBuffer(),
+                        appUpdatedAt = lastUpdateTime(appContext),
                     )
                 val stored = ExitReportCollector.collect(appContext, processor, appVersion())
                 if (stored.isNotEmpty()) Log.i(TAG, "Stored ${stored.size} report(s): ${stored.map { it.id }}")
@@ -129,6 +131,15 @@ object CrashReports {
     }
 
     private fun appVersion() = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+
+    /** When the app was last installed or updated; exits before it ran an earlier install. */
+    private fun lastUpdateTime(context: Context): Long? =
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        } catch (e: Exception) {
+            Log.w(TAG, "Cannot read the app's last update time", e)
+            null
+        }
 
     private fun bumpRevision() {
         mainHandler.post { revisionState.intValue += 1 }

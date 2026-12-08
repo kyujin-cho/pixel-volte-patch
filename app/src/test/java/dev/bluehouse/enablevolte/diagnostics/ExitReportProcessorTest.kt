@@ -36,8 +36,27 @@ class ExitReportProcessorTest {
         pendingDir = File(tmp.root, "pending")
     }
 
-    private fun processor(processStart: Long = now) =
-        ExitReportProcessor(store, cursor, { JavaCrashRecorder.pending(pendingDir) }, now, processStart)
+    /** Logcat crash buffer stand-in: returns [crashLogText] and records each lookup. */
+    private var crashLogText: String? = null
+    private val crashLogReads = mutableListOf<Pair<Int, Long>>()
+    private val crashLog =
+        CrashLogSource { pid, timestamp ->
+            crashLogReads += pid to timestamp
+            crashLogText
+        }
+
+    private fun processor(
+        processStart: Long = now,
+        appUpdatedAt: Long? = null,
+    ) = ExitReportProcessor(
+        store,
+        cursor,
+        { JavaCrashRecorder.pending(pendingDir) },
+        now,
+        processStart,
+        crashLog = crashLog,
+        appUpdatedAt = appUpdatedAt,
+    )
 
     private fun record(
         timestamp: Long,
@@ -45,6 +64,24 @@ class ExitReportProcessorTest {
         pid: Int = 100,
         trace: String? = null,
     ) = ExitRecord(timestamp, kind?.let { ExitDetails(it, timestamp, pid) }) { trace?.byteInputStream() }
+
+    private fun crashRecord(
+        timestamp: Long,
+        pid: Int,
+        appVersion: String? = "1.5.0 (21)",
+    ) = ExitRecord(
+        timestamp,
+        ExitDetails(
+            ExitKind.JAVA_CRASH,
+            timestamp,
+            pid,
+            processName = "dev.bluehouse.enablevolte",
+            description = "crash",
+            importance = 100,
+            status = 0,
+            appVersion = appVersion,
+        ),
+    )
 
     private fun crashFile(
         timestamp: Long,
@@ -102,8 +139,20 @@ class ExitReportProcessorTest {
         crashFile(exitTime - 200, 77, "other process")
         val own = crashFile(exitTime - 300, 42, "own trace")
         val stored = processor().process(listOf(record(exitTime, ExitKind.JAVA_CRASH, pid = 42)))
-        assertEquals("own trace", payload(stored.single { it.timestamp == exitTime }))
+        assertEquals(JavaCrashPayload.crashFileHeader() + "own trace", payload(stored.single { it.timestamp == exitTime }))
         assertFalse(own.exists())
+    }
+
+    @Test
+    fun `a matching crash file is preferred over the logcat crash buffer`() {
+        val exitTime = now - 5_000
+        crashFile(exitTime - 300, 42, "own trace")
+        crashLogText = "FATAL EXCEPTION from logcat"
+        val report = processor().process(listOf(record(exitTime, ExitKind.JAVA_CRASH, pid = 42))).single()
+        val text = payload(report)!!
+        assertTrue(text.startsWith(JavaCrashPayload.SOURCE_CRASH_FILE))
+        assertTrue(text.endsWith("own trace"))
+        assertTrue(crashLogReads.isEmpty())
     }
 
     @Test
@@ -112,15 +161,65 @@ class ExitReportProcessorTest {
         crashFile(exitTime - 50_000, 1, "far")
         crashFile(exitTime - 100, 2, "near")
         val stored = processor().process(listOf(record(exitTime, ExitKind.JAVA_CRASH, pid = 3)))
-        assertEquals("near", payload(stored.first { it.details.pid == 3 }))
+        assertEquals(JavaCrashPayload.crashFileHeader() + "near", payload(stored.first { it.details.pid == 3 }))
     }
 
     @Test
-    fun `java crash without a crash file is stored without payload`() {
+    fun `java crash without a crash file uses the logcat crash buffer`() {
         crashFile(now - 500_000, 42, "too far away")
-        val stored = processor().process(listOf(record(now - 1_000, ExitKind.JAVA_CRASH, pid = 42)))
+        crashLogText = "12-08 20:44:11.755 42 43 E AndroidRuntime: FATAL EXCEPTION: main\n"
+        val stored = processor().process(listOf(crashRecord(now - 1_000, pid = 42)))
         val exitReport = stored.first { it.timestamp == now - 1_000 }
-        assertFalse(exitReport.hasPayload)
+        val text = payload(exitReport)!!
+        assertTrue(text.startsWith("${JavaCrashPayload.SOURCE_CRASH_LOG} (pid 42)"))
+        assertTrue(text.endsWith(crashLogText!!))
+        assertEquals(listOf(42 to now - 1_000), crashLogReads)
+        assertEquals("1.5.0 (21)", exitReport.details.appVersion)
+    }
+
+    @Test
+    fun `java crash without a crash file or crash log explains the missing trace`() {
+        crashLogText = "  \n"
+        val report = processor().process(listOf(crashRecord(now - 1_000, pid = 42))).single()
+        assertTrue(report.hasPayload)
+        val text = payload(report)!!
+        assertTrue(text.startsWith(JavaCrashPayload.NO_TRACE))
+        assertTrue(text.contains("Time: ${now - 1_000} ("))
+        assertTrue(text.contains("Pid: 42\n"))
+        assertTrue(text.contains("Process: dev.bluehouse.enablevolte\n"))
+        assertTrue(text.contains("Description: crash\n"))
+        assertTrue(text.contains("Importance: 100\n"))
+        assertFalse(text.contains("updated after this crash"))
+    }
+
+    @Test
+    fun `a failing crash log source still stores the explanation`() {
+        val failing =
+            ExitReportProcessor(
+                store,
+                cursor,
+                { emptyList() },
+                now,
+                now,
+                crashLog = { _, _ -> throw IOException("logcat missing") },
+            )
+        val report = failing.process(listOf(crashRecord(now - 1_000, pid = 42))).single()
+        assertTrue(payload(report)!!.startsWith(JavaCrashPayload.NO_TRACE))
+    }
+
+    @Test
+    fun `exits before the last app update do not get the current app version`() {
+        val updatedAt = now - 10_000
+        val stored =
+            processor(appUpdatedAt = updatedAt).process(
+                listOf(crashRecord(now - 20_000, pid = 42), crashRecord(now - 1_000, pid = 43)),
+            )
+        val before = stored.single { it.details.pid == 42 }
+        val after = stored.single { it.details.pid == 43 }
+        assertNull(before.details.appVersion)
+        assertTrue(payload(before)!!.contains("The app was updated after this crash"))
+        assertEquals("1.5.0 (21)", after.details.appVersion)
+        assertFalse(payload(after)!!.contains("updated after this crash"))
     }
 
     @Test

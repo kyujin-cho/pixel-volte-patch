@@ -67,6 +67,9 @@ const val BROKER_ARG_PERSISTENT = "moder_persistent"
 const val BROKER_ARG_UI_AUTOMATION = "moder_ui_automation"
 const val BROKER_RESULT_ERROR = "moder_error"
 
+// Debug builds only: makes the broker throw an uncaught exception (`am instrument -e moder_debug_crash true`).
+const val BROKER_ARG_DEBUG_CRASH = "moder_debug_crash"
+
 fun isConfigPersistent(context: Context): Boolean =
     context
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
