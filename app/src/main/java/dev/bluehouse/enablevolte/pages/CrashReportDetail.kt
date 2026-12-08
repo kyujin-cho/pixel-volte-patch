@@ -242,7 +242,7 @@ fun CrashReportDetail(
                                 context.getString(R.string.github_issue_attach_hint, ready.export.zip.name),
                                 Toast.LENGTH_LONG,
                             ).show()
-                        startActivitySafely(context, ReportSharing.gitHubIssueIntent(ready))
+                        startActivitySafely(context, ReportSharing.gitHubIssueIntent(context, ready))
                     }, modifier = Modifier.weight(1f)) {
                         Text(stringResource(R.string.open_github_issue), maxLines = 1)
                     }
@@ -381,6 +381,13 @@ private fun startActivitySafely(
     try {
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(context, R.string.no_app_to_open, Toast.LENGTH_SHORT).show()
+        // An intent pinned to a package (the browser for the GitHub issue form) falls back to any handler.
+        val unpinned = if (intent.`package` != null) Intent(intent).setPackage(null) else null
+        try {
+            if (unpinned == null) throw ActivityNotFoundException()
+            context.startActivity(unpinned)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, R.string.no_app_to_open, Toast.LENGTH_SHORT).show()
+        }
     }
 }
