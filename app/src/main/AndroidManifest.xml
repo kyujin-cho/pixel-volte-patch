@@ -8,6 +8,14 @@
     <instrumentation
         android:name="dev.bluehouse.enablevolte.BrokerInstrumentation"
         android:targetPackage="dev.bluehouse.enablevolte"/>
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:name=".PixelIMSApplication"
         android:allowBackup="true"

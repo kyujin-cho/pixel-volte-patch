@@ -3,6 +3,7 @@ package dev.bluehouse.enablevolte.diagnostics
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
@@ -104,9 +105,31 @@ object ReportSharing {
         return Intent.createChooser(send, chooserTitle)
     }
 
-    /** Opens the prefilled bug report form in the browser. */
-    fun gitHubIssueIntent(prepared: Prepared): Intent {
+    /**
+     * Opens the prefilled bug report form in a web browser. The GitHub app claims `github.com` links
+     * but ignores the issue form and its prefilled fields, so the intent is pinned to a browser when
+     * one is found; otherwise it stays a plain VIEW intent.
+     */
+    fun gitHubIssueIntent(
+        context: Context,
+        prepared: Prepared,
+    ): Intent {
         val url = GitHubIssueLink.build(prepared.export.report, prepared.environment, prepared.export.zip.name)
-        return Intent(Intent.ACTION_VIEW, url.toUri())
+        val intent = Intent(Intent.ACTION_VIEW, url.toUri())
+        findBrowserPackage(context)?.let { intent.setPackage(it) }
+        return intent
     }
+
+    private fun findBrowserPackage(context: Context): String? =
+        try {
+            val pm = context.packageManager
+            val probe =
+                Intent(Intent.ACTION_VIEW, "https://example.com/".toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+            val default = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+            val candidates = pm.queryIntentActivities(probe, 0).mapNotNull { it.activityInfo?.packageName }
+            BrowserPicker.pick(default, candidates)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Browser lookup failed", e)
+            null
+        }
 }

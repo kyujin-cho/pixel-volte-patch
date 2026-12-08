@@ -33,7 +33,7 @@ When Pixel IMS crashed or stopped responding, the next launch shows a card on th
 2. Optional: turn on **Include system logs** to add logcat (main, system and radio buffers) and the system's ANR and crash entries for Pixel IMS. This needs Shizuku to be running with permission granted; otherwise the switch is disabled. It is off by default because radio logs are the most likely place for subscriber identifiers.
 3. Tap **Prepare preview**. The page shows every file that goes into the zip, after masking. Read it: masking is best effort.
 4. Tap **Save** and store the zip (for example in Downloads). **Share** sends the zip to another app instead.
-5. Tap **GitHub issue**. The bug report form opens with the title, device model, Android version, security patch, app version and carrier already filled in. Complete the remaining fields and drag the saved zip into **Logs and attachments**.
+5. Tap **GitHub issue**. The bug report form opens with the title, device model, Android version, security patch, app version and carrier already filled in. Complete the remaining fields and drag the saved zip into **Logs and attachments**. The form opens in your web browser. If it opens in the GitHub app instead, the form fields are missing: use **Save** and attach the zip to an issue created from the bug report form on the GitHub website.
 
 The zip contains:
 
