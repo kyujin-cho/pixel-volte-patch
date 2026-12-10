@@ -641,8 +641,8 @@ class SubscriptionModer(
                 false
             }
 
-    val userAgentConfig: String
-        get() = this.getStringValue(KEY_IMS_USER_AGENT) ?: ""
+    val userAgentConfig: String?
+        get() = this.getStringValue(KEY_IMS_USER_AGENT)
 
     /**
      * true / false when the IMS registration state could be read, or null ("unknown") when no
