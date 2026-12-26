@@ -84,6 +84,12 @@ JVM unit tests for pure logic live under `app/src/test` and run with `./gradlew 
 - Opening the app (`onAppOpened`) resets the guard, checks again, and stores overrides that are live but not recorded (`OverrideDump` parses `dumpsys carrier_config`, read through the UserService as `SOURCE_CARRIER_CONFIG`). Stored values are never replaced
 - `ReapplyLog` keeps the last 120 events in `filesDir/reapply-log.txt` (excluded from backup), shown as "Restore log" on the home page
 
+**2a''. VoLTE without re-applying (`PersistentVolte.kt`)**
+- `ImsManager.isVolteEnabledByPlatform()` returns true when the per-SIM VoIMS opt-in (`voims_opt_in_status`, provisioning key 68) is on, before it looks at the carrier config. The value lives in telephony.db, so VoLTE survives a reboot without Shizuku. It covers basic VoLTE only
+- `PersistentVolte.enable()` writes the opt-in with `ITelephony.setImsProvisioningInt` first, then the "4G calling" setting (`volte_vt_enabled`): with the opt-in on, a setting that was never written counts as off. Both fall back to `ISub.setSubscriptionProperty` and are read back
+- The original values are kept per subscription in the `volte_opt_in` prefs (excluded from backup) and restored by `disable()`. Turning "Enable VoLTE" off (Config page or tile) and "Reset all settings" also call it
+- The logic only talks to `VolteOptInStore`, so it is unit tested with a fake; `SubscriptionModer` holds the real one
+
 **2b. System diagnostics (`diagnostics/`, `PrivilegedService.kt`)**
 - `IPrivilegedService.collectDiagnostics(source, fd)` runs one fixed command as shell (`ShellDiagnostics`: `logcat -d -b main,system,radio`, `dumpsys dropbox --print data_app_anr|data_app_crash`), each bounded by a 15 s timeout and a tail size cap (logcat 2 MiB, dropbox 1 MiB after keeping only this app's entries). Output streams through a pipe the app passes in, never as one Binder parcel (#488)
 - `SystemDiagnostics` is the app-side API: `availability()` (main-thread safe) and suspend `collect(context)`, which returns `Unavailable(reason)` without Shizuku/permission/UserService, else masked per-source files under `cacheDir/system-diagnostics/`. Call it only after explicit user opt-in

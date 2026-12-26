@@ -12,6 +12,7 @@
         <exclude domain="file" path="overrides/" />
         <exclude domain="file" path="reapply-log.txt" />
         <exclude domain="sharedpref" path="config_reapply_guard.xml" />
+        <exclude domain="sharedpref" path="volte_opt_in.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="reports/" />
@@ -20,5 +21,6 @@
         <exclude domain="file" path="overrides/" />
         <exclude domain="file" path="reapply-log.txt" />
         <exclude domain="sharedpref" path="config_reapply_guard.xml" />
+        <exclude domain="sharedpref" path="volte_opt_in.xml" />
     </device-transfer>
 </data-extraction-rules>

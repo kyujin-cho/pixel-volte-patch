@@ -7,6 +7,7 @@ import android.os.Build.VERSION
 import android.os.Build.VERSION_CODES
 import android.telephony.CarrierConfigManager
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -79,6 +80,7 @@ fun Config(
     var configPersistent by remember { mutableStateOf(isConfigPersistent(context)) }
     var reapplyEnabled by remember { mutableStateOf(isReapplyEnabled(context)) }
     var voLTEEnabled by rememberSaveable { mutableStateOf(false) }
+    var voLTEPersistent by rememberSaveable { mutableStateOf(false) }
     var voLTEProvisioned by rememberSaveable { mutableStateOf(false) }
     var voLTEProvisioningSkipped by rememberSaveable { mutableStateOf(false) }
     var voLTEEnabledWhileRoaming by rememberSaveable { mutableStateOf(false) }
@@ -113,6 +115,7 @@ fun Config(
     fun loadFlags() {
         Log.d(TAG, "loadFlags")
         voLTEEnabled = moder.isVoLteConfigEnabled
+        voLTEPersistent = moder.isVoLtePersistent
         voLTEProvisioned = moder.getBooleanValue(KEY_VOLTE_PROVISIONED)
         // Inverted: the switch is on when provisioning is NOT required.
         voLTEProvisioningSkipped = !moder.getBooleanValue(KEY_VOLTE_PROVISIONING_REQUIRED)
@@ -216,12 +219,28 @@ fun Config(
                     voLTEEnabled =
                         if (voLTEEnabled) {
                             moder.updateCarrierConfig(CarrierConfigManager.KEY_CARRIER_VOLTE_AVAILABLE_BOOL, false)
+                            voLTEPersistent = false
                             false
                         } else {
                             moder.updateCarrierConfig(CarrierConfigManager.KEY_CARRIER_VOLTE_AVAILABLE_BOOL, true)
                             moder.restartIMSRegistration()
                             true
                         }
+                }
+                BooleanPropertyView(label = stringResource(R.string.keep_volte), toggled = voLTEPersistent) {
+                    val enable = !voLTEPersistent
+                    voLTEPersistent = enable
+                    if (enable && !voLTEEnabled) {
+                        moder.updateCarrierConfig(CarrierConfigManager.KEY_CARRIER_VOLTE_AVAILABLE_BOOL, true)
+                        voLTEEnabled = true
+                    }
+                    scope.launch {
+                        val error = withContext(Dispatchers.Default) { moder.setVoLtePersistent(enable) }
+                        voLTEPersistent = withContext(Dispatchers.Default) { moder.isVoLtePersistent }
+                        if (error != null) {
+                            Toast.makeText(context, context.getString(R.string.config_apply_failed, error), Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
                 BooleanPropertyView(label = stringResource(R.string.mark_volte_provisioned), toggled = voLTEProvisioned) {
                     voLTEProvisioned =

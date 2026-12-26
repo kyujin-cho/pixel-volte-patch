@@ -61,6 +61,14 @@ private val isBrokerPrimaryPath: Boolean
         return canUseBroker && !patchDate.isBefore(LocalDate.of(2025, 10, 1))
     }
 
+private const val SHELL_PACKAGE = "com.android.shell"
+
+// SubscriptionManager.VOIMS_OPT_IN_STATUS / ENHANCED_4G_MODE_ENABLED and
+// ProvisioningManager.KEY_VOIMS_OPT_IN_STATUS (hidden).
+private const val COLUMN_VOIMS_OPT_IN = "voims_opt_in_status"
+private const val COLUMN_ENHANCED_4G_MODE = "volte_vt_enabled"
+private const val KEY_VOIMS_OPT_IN = 68
+
 const val BROKER_ARG_CLEAR = "moder_clear"
 const val BROKER_ARG_SUB_ID = "moder_subId"
 const val BROKER_ARG_PERSISTENT = "moder_persistent"
@@ -385,6 +393,7 @@ class SubscriptionModer(
         value: Boolean,
     ) {
         Log.d(TAG, "Setting $key to $value")
+        if (!value && key == CarrierConfigManager.KEY_CARRIER_VOLTE_AVAILABLE_BOOL) dropPersistentVoLte()
         publishBundle { it.putBoolean(key, value) }
     }
 
@@ -444,7 +453,83 @@ class SubscriptionModer(
         publishBundle { it.putLongArray(key, value) }
     }
 
+    private val volteOptInStore =
+        object : VolteOptInStore {
+            private val prefs get() = context.getSharedPreferences("volte_opt_in", Context.MODE_PRIVATE)
+
+            override var backup: VolteOptInBackup?
+                get() = VolteOptInBackup.decode(prefs.getString("backup_$subscriptionId", null))
+                set(value) {
+                    prefs.edit().putString("backup_$subscriptionId", value?.encode()).commit()
+                }
+
+            private fun read(column: String): Int =
+                loadCachedInterface { sub }
+                    .getSubscriptionProperty(subscriptionId, column, SHELL_PACKAGE, null)
+                    ?.toIntOrNull() ?: -1
+
+            private fun write(
+                column: String,
+                value: Int,
+            ) {
+                loadCachedInterface { sub }.setSubscriptionProperty(subscriptionId, column, value.toString())
+            }
+
+            override fun readOptIn() = read(COLUMN_VOIMS_OPT_IN)
+
+            override fun readEnhanced4gMode() = read(COLUMN_ENHANCED_4G_MODE)
+
+            override fun applyOptIn(value: Int) {
+                loadCachedInterface { telephony }.setImsProvisioningInt(subscriptionId, KEY_VOIMS_OPT_IN, value)
+            }
+
+            override fun enableEnhanced4gMode() {
+                loadCachedInterface { telephony }.setAdvancedCallingSettingEnabled(subscriptionId, true)
+            }
+
+            override fun writeOptIn(value: Int) = write(COLUMN_VOIMS_OPT_IN, value)
+
+            override fun writeEnhanced4gMode(value: Int) = write(COLUMN_ENHANCED_4G_MODE, value)
+        }
+
+    /** Whether VoLTE is kept on by Android itself, without this app or Shizuku. */
+    val isVoLtePersistent: Boolean
+        get() =
+            try {
+                PersistentVolte(volteOptInStore).isEnabled
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to read the VoLTE opt-in", e)
+                false
+            } catch (e: LinkageError) {
+                Log.w(TAG, "The VoLTE opt-in is unavailable", e)
+                false
+            }
+
+    /** Returns null on success, or a description of the failure. */
+    fun setVoLtePersistent(enabled: Boolean): String? {
+        val error =
+            try {
+                PersistentVolte(volteOptInStore).run { if (enabled) enable() else disable() }
+                null
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to change the VoLTE opt-in", e)
+                e.message ?: e.javaClass.simpleName
+            } catch (e: LinkageError) {
+                Log.e(TAG, "The VoLTE opt-in is unavailable", e)
+                e.toString()
+            }
+        val action = if (enabled) "on" else "off"
+        ReapplyLog.add(context, "SIM $subscriptionId: keep VoLTE without Shizuku $action: ${error ?: "saved by Android"}")
+        return error
+    }
+
+    /** The user turned VoLTE off (or reset everything): do not let the opt-in keep it on. */
+    private fun dropPersistentVoLte() {
+        if (isVoLtePersistent) setVoLtePersistent(false)
+    }
+
     fun clearCarrierConfig() {
+        dropPersistentVoLte()
         this.overrideConfig(null)
     }
 

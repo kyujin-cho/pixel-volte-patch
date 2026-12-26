@@ -11,4 +11,5 @@
     <exclude domain="file" path="overrides/" />
     <exclude domain="file" path="reapply-log.txt" />
     <exclude domain="sharedpref" path="config_reapply_guard.xml" />
+    <exclude domain="sharedpref" path="volte_opt_in.xml" />
 </full-backup-content>

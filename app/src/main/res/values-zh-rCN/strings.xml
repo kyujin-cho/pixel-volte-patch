@@ -147,4 +147,5 @@
     <string name="reapply_log_empty">暂无记录</string>
     <string name="reapply_log_copy">复制</string>
     <string name="reapply_log_close">关闭</string>
+    <string name="keep_volte">重启后即使没有 Wi-Fi 或 Shizuku 也保持 VoLTE 开启</string>
 </resources>

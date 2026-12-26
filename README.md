@@ -117,6 +117,7 @@ English version available [here](https://github.com/kyujin-cho/pixel-volte-patch
 ### 해당 패치는 재부팅 시마다 다시 실행하여야 하나요?
 
 - 장치가 Android 16 QPR2 Beta 3 이상의 소프트웨어 버전에서 작동할 경우: Android가 재부팅할 때마다 설정을 잊어버립니다 ([#398](https://github.com/kyujin-cho/pixel-volte-patch/issues/398)). 최근 Pixel 업데이트는 시스템 앱이 아니면 (루트 포함) 설정 유지 요청을 거부합니다. "재부팅 등으로 설정이 초기화되면 자동으로 다시 적용" 옵션이 켜져 있으면 (기본값, 모든 SIM에 공통인 하나의 설정으로 각 SIM 설정 화면에 표시됩니다), Pixel IMS가 SIM별로 변경한 설정을 기억해 두었다가 재부팅 후 Shizuku가 실행되면, 그리고 전화 서비스가 재시작될 때마다 자동으로 다시 적용합니다. 재부팅 후 Shizuku는 여전히 직접 실행해야 합니다 (루트 또는 무선 디버깅의 Shizuku "부팅 시 시작" 기능을 쓰는 경우 제외). 이 기능이 없던 이전 버전에서 바꾼 설정은 아직 적용되어 있는 동안 Pixel IMS를 열면 함께 기억되며, 그렇지 않으면 한 번 더 토글해 주세요. 홈 화면의 "복원 기록"에서 언제 무엇이 복원되었는지 확인할 수 있습니다.
+  - 재부팅할 때마다 Shizuku를 실행하지 않고 VoLTE를 유지하려면 SIM 설정 화면에서 "재부팅 후 Wi-Fi나 Shizuku 없이도 VoLTE 유지"를 켜 주세요. Shizuku는 이 옵션을 켤 때만 필요합니다. 기본 VoLTE에만 적용되며, Wi-Fi 통화, 영상 통화, VoNR 등 나머지 설정은 여전히 다시 적용해야 합니다. 이 설정은 Pixel IMS를 삭제해도 Android에 남으므로, 더 이상 원하지 않으면 삭제하기 전에 꺼 주세요.
 - 그렇지 않을 경우: 아니오.
 
 ### 해당 패치는 시스템 업데이트 시마다 다시 실행하여야 하나요?
@@ -144,3 +145,5 @@ Android에서 VoLTE (IMS) 가 활성화되기 위해서는 `ImsManager.isVolteEn
    - 아닐 경우 false 반환
 
 대한민국에서 Tensor Chip을 탑재한 Pixel로 LG U+를 사용하려는 경우, 기기에서는 VoLTE를 지원하지만 통신사에서 자체 설정을 프로비전하지 않아 3번 "통신사에서 VoLTE 기능을 지원하는지 확인"이 false로 처리되어 기기에서 IMS가 비활성화됩니다. LG U+의 경우에는 Pixel에 내장된 VoLTE 기능을 사용할 수 있지만 통신사의 추가적인 설정이 없어 VoLTE가 비활성화 되는 것이므로, 이 애플리케이션은 위에서 언급한 Shizuku와 `CarrierConfigLoader`의 설정 강제 활성화 API를 조합하여 해당 설정을 강제로 true로 변경하여 시스템에서 VoLTE 활성화를 시도할 수 있도록 처리합니다.
+
+최신 Android 버전에는 1번과 2번 사이에 확인 단계가 하나 더 있습니다 (ref: [Android 17](https://android.googlesource.com/platform/frameworks/opt/net/ims/+/refs/tags/android-17.0.0_r2/src/java/com/android/ims/ImsManager.java#824)). SIM의 VoIMS opt-in이 켜져 있으면 기기나 통신사 설정을 확인하지 않고 true를 반환합니다. 이 값은 통신사 설정이 아니라 가입 정보 데이터베이스에 저장되므로 재부팅 후에도 유지됩니다. "재부팅 후 Wi-Fi나 Shizuku 없이도 VoLTE 유지" 옵션이 이 값을 켭니다. Wi-Fi 통화, VoNR 등 다른 기능에는 이러한 opt-in이 없습니다.

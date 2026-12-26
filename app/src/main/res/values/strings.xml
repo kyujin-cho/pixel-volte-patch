@@ -147,4 +147,5 @@
     <string name="reapply_log_empty">Nothing recorded yet</string>
     <string name="reapply_log_copy">Copy</string>
     <string name="reapply_log_close">Close</string>
+    <string name="keep_volte">Keep VoLTE on after reboot, even without Wi-Fi or Shizuku</string>
 </resources>
