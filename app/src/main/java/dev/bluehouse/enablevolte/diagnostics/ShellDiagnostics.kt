@@ -14,6 +14,7 @@ object DiagnosticsProtocol {
     const val SOURCE_LOGCAT = 1
     const val SOURCE_DROPBOX_ANR = 2
     const val SOURCE_DROPBOX_CRASH = 3
+    const val SOURCE_CARRIER_CONFIG = 4
 
     /** String: why the section could not be collected (absent on success). */
     const val KEY_ERROR = "error"
@@ -65,6 +66,14 @@ internal object ShellDiagnostics {
                 )
             DiagnosticsProtocol.SOURCE_DROPBOX_ANR -> dropboxSpec("data_app_anr")
             DiagnosticsProtocol.SOURCE_DROPBOX_CRASH -> dropboxSpec("data_app_crash")
+            DiagnosticsProtocol.SOURCE_CARRIER_CONFIG ->
+                Spec(
+                    listOf("dumpsys", "carrier_config"),
+                    timeoutMillis = 10_000,
+                    rawLimit = 4 * MIB,
+                    outputLimit = 4 * MIB,
+                    dropboxFilter = false,
+                )
             else -> null
         }
 

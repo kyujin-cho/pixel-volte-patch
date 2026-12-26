@@ -3,6 +3,7 @@ package dev.bluehouse.enablevolte
 import android.content.ComponentName
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import rikka.shizuku.Shizuku
 
@@ -30,8 +31,15 @@ object PrivilegedServiceClient {
     var service: IPrivilegedService? = null
         private set
 
+    // A request made while the system is still booting can be lost without any callback, so it
+    // only counts for this long; after that the next ensureBound() asks again.
+    private const val BIND_RETRY_MS = 10_000L
+
     @Volatile
-    private var bindRequested = false
+    private var bindRequestedAt = 0L
+
+    private val bindRequested: Boolean
+        get() = bindRequestedAt != 0L && SystemClock.elapsedRealtime() - bindRequestedAt < BIND_RETRY_MS
 
     private val userServiceArgs by lazy {
         Shizuku
@@ -50,14 +58,14 @@ object PrivilegedServiceClient {
             ) {
                 if (binder == null || !binder.pingBinder()) {
                     Log.w(TAG, "Received a dead UserService binder")
-                    bindRequested = false
+                    bindRequestedAt = 0L
                     return
                 }
                 try {
                     binder.linkToDeath({
                         Log.w(TAG, "UserService died")
                         service = null
-                        bindRequested = false
+                        bindRequestedAt = 0L
                     }, 0)
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to link to UserService death", e)
@@ -69,7 +77,7 @@ object PrivilegedServiceClient {
             override fun onServiceDisconnected(name: ComponentName?) {
                 Log.w(TAG, "UserService disconnected")
                 service = null
-                bindRequested = false
+                bindRequestedAt = 0L
             }
         }
 
@@ -84,7 +92,7 @@ object PrivilegedServiceClient {
             if (service != null || bindRequested) return
             try {
                 Shizuku.bindUserService(userServiceArgs, connection)
-                bindRequested = true
+                bindRequestedAt = SystemClock.elapsedRealtime()
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to bind the Shizuku UserService", e)
             }

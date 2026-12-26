@@ -141,4 +141,59 @@ class ReapplyGuardTest {
         val previous = ReapplyGuard.State(bootCount = 1, attempts = 1, lastAttemptAt = 100_000)
         assertTrue(ReapplyGuard.mayReapply(previous, 1, 50_000))
     }
+
+    @Test
+    fun `guard retries after the interval until the attempts are used up`() {
+        assertEquals(null, ReapplyGuard.retryDelayMs(null, 1, 1_000L))
+        val first = ReapplyGuard.next(null, 1, 1_000L)
+        val delay = ReapplyGuard.retryDelayMs(first, 1, 3_000L)
+        assertEquals(ReapplyGuard.MIN_INTERVAL_MS - 2_000L, delay)
+        assertEquals(true, ReapplyGuard.mayReapply(first, 1, 3_000L + delay!!))
+        // Another boot starts afresh, so there is nothing to wait for.
+        assertEquals(null, ReapplyGuard.retryDelayMs(first, 2, 3_000L))
+        val last = first.copy(attempts = ReapplyGuard.MAX_ATTEMPTS_PER_BOOT)
+        assertEquals(null, ReapplyGuard.retryDelayMs(last, 1, 3_000L))
+    }
+
+    @Test
+    fun `reads overridden keys per SIM slot from the carrier config dump`() {
+        val dump =
+            """
+            CarrierConfigLoader: com.android.phone.CarrierConfigLoader@1
+                Default Values from CarrierConfigManager :
+                        carrier_volte_available_bool = false
+
+            Phone Id = 0
+                mConfigFromDefaultApp :
+                        carrier_vt_available_bool = false
+
+                mPersistentOverrideConfigs : null
+
+                mOverrideConfigs :
+                        carrier_volte_available_bool = true
+                        ims.ims_user_agent_string = a = b
+                        carrier_nr_availabilities_int_array = [1, 2]
+
+            Phone Id = 1
+                mConfigFromDefaultApp : null
+
+                mOverrideConfigs : null
+
+                mNoSimConfig :
+                        vonr_enabled_bool = false
+            """.trimIndent()
+        assertEquals(
+            mapOf(0 to setOf("carrier_volte_available_bool", "ims.ims_user_agent_string", "carrier_nr_availabilities_int_array")),
+            OverrideDump.overriddenKeys(dump),
+        )
+        assertTrue(OverrideDump.overriddenKeys("Permission Denial").isEmpty())
+    }
+
+    @Test
+    fun `SIM identity ignores a carrier id that is unknown or was updated`() {
+        assertTrue(SimIdentity.mayApply("1234:41302", "-1:41302"))
+        assertTrue(SimIdentity.mayApply("1234:41302", "9999:41302"))
+        assertTrue(SimIdentity.mayApply("1234:41302", "-1:nullnull"))
+        assertFalse(SimIdentity.mayApply("1234:41302", "1234:41301"))
+    }
 }

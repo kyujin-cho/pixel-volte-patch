@@ -110,6 +110,11 @@ class HomeActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        ConfigReapplier.onAppOpened(this)
+    }
 }
 
 @Suppress("ktlint:standard:function-naming")

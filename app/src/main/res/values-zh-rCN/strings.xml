@@ -141,4 +141,11 @@
     <string name="report_save_failed">无法保存报告</string>
     <string name="no_app_to_open">没有可以处理此操作的应用</string>
     <string name="report_not_found">此报告已不存在。</string>
+    <string name="reapply_running">正在恢复网络设置</string>
+    <string name="reapply_channel">重启后恢复</string>
+    <string name="reapply_log">恢复日志</string>
+    <string name="reapply_log_empty">暂无记录</string>
+    <string name="reapply_log_copy">复制</string>
+    <string name="reapply_log_close">关闭</string>
+    <string name="keep_volte">重启后即使没有 Wi-Fi 或 Shizuku 也保持 VoLTE 开启</string>
 </resources>

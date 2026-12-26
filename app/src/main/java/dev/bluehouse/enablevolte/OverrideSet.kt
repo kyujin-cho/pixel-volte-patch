@@ -147,6 +147,63 @@ object OverrideSet {
     }
 }
 
+/** Outcome of the latest re-apply check, over all subscriptions. */
+enum class ReapplyState {
+    NOTHING_TO_DO,
+
+    /** Shizuku, the SIM or the phone process is not ready, or a re-apply was just started. */
+    WAITING,
+    IN_PLACE,
+
+    /** The overrides never stick and the attempts of this boot are used up. */
+    GAVE_UP,
+}
+
+/** Reads which keys are overridden from `dumpsys carrier_config`. */
+object OverrideDump {
+    private val PHONE = Regex("""^Phone Id = (\d+)$""")
+    private val ENTRY = Regex("""^([A-Za-z0-9_.\-]+) = .*$""")
+
+    /** Keys of the `mOverrideConfigs` section, per phone (SIM slot) index. */
+    fun overriddenKeys(dump: String): Map<Int, Set<String>> {
+        val keys = LinkedHashMap<Int, MutableSet<String>>()
+        var phone: Int? = null
+        var inSection = false
+        for (raw in dump.lineSequence()) {
+            val line = raw.trim()
+            val phoneMatch = PHONE.matchEntire(line)
+            when {
+                phoneMatch != null -> {
+                    phone = phoneMatch.groupValues[1].toInt()
+                    inSection = false
+                }
+                line == "mOverrideConfigs :" -> inSection = true
+                line.isEmpty() -> inSection = false
+                inSection && phone != null ->
+                    ENTRY.matchEntire(line)?.let { keys.getOrPut(phone) { linkedSetOf() }.add(it.groupValues[1]) }
+            }
+        }
+        return keys
+    }
+}
+
+/**
+ * The SIM a stored set was made for, as `carrierId:mccmnc`. Only the network code is compared: the
+ * carrier id is resolved late during boot and can change with a carrier list update.
+ */
+object SimIdentity {
+    private fun network(identity: String): String? = identity.substringAfter(':').takeIf { it.length >= 5 && it.all(Char::isDigit) }
+
+    fun mayApply(
+        recorded: String,
+        current: String,
+    ): Boolean {
+        val a = network(recorded) ?: return true
+        val b = network(current) ?: return true
+        return a == b
+    }
+}
+
 /**
  * Bounds automatic re-applies of one subscription, so an override the platform never reports
  * back (it would mismatch forever) cannot re-apply in a loop on every config change broadcast.
@@ -154,8 +211,8 @@ object OverrideSet {
  * do not stick count against [MAX_ATTEMPTS_PER_BOOT].
  */
 object ReapplyGuard {
-    const val MIN_INTERVAL_MS = 30_000L
-    const val MAX_ATTEMPTS_PER_BOOT = 3
+    const val MIN_INTERVAL_MS = 10_000L
+    const val MAX_ATTEMPTS_PER_BOOT = 8
 
     data class State(
         val bootCount: Int,
@@ -174,6 +231,20 @@ object ReapplyGuard {
         // Times are SystemClock.elapsedRealtime() within one boot; a stale state from another boot
         // has a smaller-or-larger value, so treat "now before the last attempt" as long ago.
         return now < previous.lastAttemptAt || now - previous.lastAttemptAt >= MIN_INTERVAL_MS
+    }
+
+    /**
+     * How long to wait before a refused re-apply may be tried again, or null when nothing is
+     * gained by waiting (allowed right now, or the attempts of this boot are used up).
+     */
+    fun retryDelayMs(
+        previous: State?,
+        bootCount: Int,
+        now: Long,
+    ): Long? {
+        if (previous == null || mayReapply(previous, bootCount, now)) return null
+        if (previous.attempts >= MAX_ATTEMPTS_PER_BOOT) return null
+        return MIN_INTERVAL_MS - (now - previous.lastAttemptAt)
     }
 
     /** The state to save once a re-apply was started. */
