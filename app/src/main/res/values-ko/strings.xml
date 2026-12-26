@@ -141,4 +141,10 @@
     <string name="report_save_failed">보고서를 저장하지 못했습니다</string>
     <string name="no_app_to_open">이 작업을 처리할 앱이 없습니다</string>
     <string name="report_not_found">보고서를 찾을 수 없습니다.</string>
+    <string name="reapply_running">네트워크 설정 복원 중</string>
+    <string name="reapply_channel">재부팅 후 복원</string>
+    <string name="reapply_log">복원 기록</string>
+    <string name="reapply_log_empty">아직 기록이 없습니다</string>
+    <string name="reapply_log_copy">복사</string>
+    <string name="reapply_log_close">닫기</string>
 </resources>

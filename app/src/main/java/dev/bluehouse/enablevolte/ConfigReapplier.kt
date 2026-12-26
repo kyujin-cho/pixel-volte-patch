@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
 import android.telephony.CarrierConfigManager
@@ -16,6 +17,7 @@ import android.telephony.SubscriptionInfo
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.mutableIntStateOf
+import dev.bluehouse.enablevolte.diagnostics.DiagnosticsProtocol
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
 import java.io.File
@@ -25,6 +27,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 // The user's setting; backed up like the other settings.
 private const val REAPPLY_PREFS_NAME = "config_reapply"
@@ -72,9 +75,10 @@ fun setReapplyEnabled(
  */
 object ConfigReapplier {
     private const val TAG = "ConfigReapplier"
+    const val SERVICE_REASON = "restore service"
     private const val OVERRIDES_DIR = "overrides"
     private const val KEY_GUARD_PREFIX = "guard_"
-    private const val USER_SERVICE_WAIT_MS = 3_000L
+    private const val USER_SERVICE_WAIT_MS = 14_000L
     private const val USER_SERVICE_POLL_MS = 100L
 
     // Changes the user makes reach the platform one broker run at a time, so a config change
@@ -86,6 +90,9 @@ object ConfigReapplier {
     // its own handler), so the check after a re-apply waits a little.
     private const val VERIFY_DELAY_MS = 2_000L
 
+    // A stored SIM that is not active is only waited for this long after boot (it may be removed).
+    private const val SIM_WAIT_AFTER_BOOT_MS = 5 * 60_000L
+
     private val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, TAG).apply { isDaemon = true } }
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -95,6 +102,14 @@ object ConfigReapplier {
     @Volatile
     private var installed = false
 
+    /** Result of the latest finished check; read by [ReapplyService]. */
+    @Volatile
+    var lastState = ReapplyState.WAITING
+        private set
+
+    // Confined to the executor thread: read the overrides that are live but not stored yet.
+    private var importRequested = false
+
     // Confined to the executor thread.
     private var exemptionsAdded = false
 
@@ -102,6 +117,8 @@ object ConfigReapplier {
     private val writeGenerations = ConcurrentHashMap<Int, AtomicLong>()
 
     private val nextToken = AtomicLong()
+
+    private val retryPending = AtomicBoolean(false)
 
     /** What a recorded change replaced, kept until the change is known to have applied. */
     private class Undo(
@@ -132,6 +149,26 @@ object ConfigReapplier {
         executor.execute { updateReceiverState(appContext) }
         if (enabled) {
             requestReapply(appContext, "setting enabled")
+        }
+    }
+
+    /** The user opened the app: restore anything missing right away, whatever happened before. */
+    fun onAppOpened(context: Context) {
+        val appContext = context.applicationContext
+        executor.execute {
+            guardPrefs(appContext).edit().clear().commit()
+            importRequested = true
+        }
+        requestReapply(appContext, "app opened")
+    }
+
+    /** After boot or an app update. */
+    fun onRestoreNeeded(context: Context) {
+        val appContext = context.applicationContext
+        executor.execute {
+            if (isReapplyEnabled(appContext) && storedSubIds(appContext).isNotEmpty()) {
+                mainHandler.post { ReapplyService.start(appContext) }
+            }
         }
     }
 
@@ -281,11 +318,33 @@ object ConfigReapplier {
             val undo = pendingUndos.remove(token) ?: return@execute
             if (error == null) return@execute
             try {
+                if (isLive(appContext, undo)) {
+                    ReapplyLog.add(appContext, "SIM ${undo.subId}: change reported \"$error\" but is active, keeping it")
+                    return@execute
+                }
+                ReapplyLog.add(appContext, "SIM ${undo.subId}: change failed, not remembered: $error")
                 revert(appContext, undo)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to take a failed change of subId ${undo.subId} out of the store", e)
             }
             updateReceiverState(appContext)
+        }
+    }
+
+    /** Whether the change is in effect although its run reported an error (e.g. a lost result). */
+    private fun isLive(
+        context: Context,
+        undo: Undo,
+    ): Boolean {
+        val wanted = undo.changes?.mapNotNull { (key, value) -> value?.let { key to it } }?.toMap() ?: return false
+        return try {
+            val live = SubscriptionModer(context, undo.subId).configSnapshot() ?: return false
+
+            @Suppress("DEPRECATION")
+            OverrideSet.mismatchedKeys(wanted) { live.get(it) }.isEmpty()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to check a failed change", e)
+            false
         }
     }
 
@@ -423,10 +482,14 @@ object ConfigReapplier {
         val tracker = Tracker(onDone)
         executor.execute {
             try {
-                reapplyNow(appContext, reason, tracker)
+                lastState = reapplyNow(appContext, reason, tracker)
             } catch (e: Exception) {
+                lastState = ReapplyState.WAITING
+                ReapplyLog.add(appContext, "Check failed: ${e.javaClass.simpleName}: ${e.message}")
                 Log.w(TAG, "Re-apply check failed ($reason)", e)
             } catch (e: LinkageError) {
+                lastState = ReapplyState.GAVE_UP
+                ReapplyLog.add(appContext, "Check unavailable: $e")
                 Log.w(TAG, "Re-apply check is unavailable ($reason)", e)
             } finally {
                 tracker.end()
@@ -443,27 +506,39 @@ object ConfigReapplier {
         context: Context,
         reason: String,
         tracker: Tracker,
-    ) {
-        if (!isReapplyEnabled(context)) return
+    ): ReapplyState {
+        if (!isReapplyEnabled(context)) return ReapplyState.NOTHING_TO_DO
         // overrideConfig does not exist before Android 10.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val subIds = storedSubIds(context)
-        if (subIds.isEmpty()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return ReapplyState.NOTHING_TO_DO
+        if (storedSubIds(context).isEmpty() && !importRequested) return ReapplyState.NOTHING_TO_DO
         ensureExemptions()
         if (!isShizukuPermissionGranted()) {
-            Log.i(TAG, "Shizuku is not available, not re-applying yet ($reason)")
-            return
+            ReapplyLog.add(context, "Waiting for Shizuku ($reason)")
+            return ReapplyState.WAITING
         }
         val active = CarrierModer(context).subscriptions.associateBy { it.subscriptionId }
+        if (importRequested && active.isNotEmpty()) {
+            importRequested = false
+            importLiveOverrides(context, active.values)
+        }
+        val subIds = storedSubIds(context)
+        if (subIds.isEmpty()) return ReapplyState.NOTHING_TO_DO
         val candidates = mutableListOf<Candidate>()
+        var inPlace = 0
+        var waiting = false
+        var gaveUp = false
         for (subId in subIds) {
             val info = active[subId]
             if (info == null) {
-                Log.d(TAG, "subId $subId is not active, skipping ($reason)")
+                if (SystemClock.elapsedRealtime() < SIM_WAIT_AFTER_BOOT_MS) {
+                    waiting = true
+                    ReapplyLog.add(context, "SIM $subId: not ready yet ($reason)")
+                }
                 continue
             }
             if (isBeingChanged(subId)) {
                 Log.d(TAG, "subId $subId is being changed by the app, skipping ($reason)")
+                waiting = true
                 continue
             }
             val stored = readStored(context, subId)
@@ -473,18 +548,24 @@ object ConfigReapplier {
             val recordedIdentity = readIdentity(context, subId)
             if (recordedIdentity == null) {
                 writeAtomically(identityFile(context, subId), identity)
-            } else if (recordedIdentity != identity) {
-                Log.w(TAG, "subId $subId now belongs to another SIM ($recordedIdentity -> $identity), not re-applying")
+            } else if (!SimIdentity.mayApply(recordedIdentity, identity)) {
+                ReapplyLog.add(context, "SIM $subId: network changed ($recordedIdentity -> $identity), not restoring")
                 continue
             }
 
             val moder = SubscriptionModer(context, subId)
-            val live = moder.configSnapshot() ?: continue
+            val live = moder.configSnapshot()
+            if (live == null || live.isEmpty) {
+                waiting = true
+                ReapplyLog.add(context, "SIM $subId: carrier config not readable yet ($reason)")
+                continue
+            }
 
             @Suppress("DEPRECATION")
             val mismatched = OverrideSet.mismatchedKeys(stored) { live.get(it) }
             if (mismatched.isEmpty()) {
-                Log.d(TAG, "Overrides of subId $subId are in place ($reason)")
+                inPlace++
+                ReapplyLog.add(context, "SIM $subId: all ${stored.size} settings in place")
                 // The last re-apply (if any) stuck: later losses in this boot (phone process
                 // restarts) get a fresh attempt budget.
                 clearGuard(context, subId)
@@ -496,6 +577,15 @@ object ConfigReapplier {
             val previous = readGuard(context, subId)
             if (!ReapplyGuard.mayReapply(previous, bootCount, now)) {
                 Log.w(TAG, "Not re-applying subId $subId again yet; still differing: $mismatched")
+                if (previous != null && previous.attempts >= ReapplyGuard.MAX_ATTEMPTS_PER_BOOT) {
+                    gaveUp = true
+                    ReapplyLog.add(context, "SIM $subId: gave up, still differing: $mismatched")
+                } else {
+                    waiting = true
+                }
+                // A re-apply early in the boot can fail while the phone process is still starting,
+                // and no later broadcast is guaranteed: come back once the guard allows it.
+                ReapplyGuard.retryDelayMs(previous, bootCount, now)?.let { scheduleRetry(context, it) }
                 continue
             }
             writeGuard(context, subId, ReapplyGuard.next(previous, bootCount, now))
@@ -503,7 +593,15 @@ object ConfigReapplier {
             stored.forEach { (key, value) -> putIntoBundle(bundle, key, value) }
             candidates.add(Candidate(subId, moder, bundle, generation(subId).get(), mismatched))
         }
-        if (candidates.isEmpty()) return
+        if (candidates.isEmpty()) {
+            return when {
+                waiting -> ReapplyState.WAITING
+                gaveUp -> ReapplyState.GAVE_UP
+                inPlace > 0 -> ReapplyState.IN_PLACE
+                else -> ReapplyState.NOTHING_TO_DO
+            }
+        }
+        if (reason != SERVICE_REASON) mainHandler.post { ReapplyService.start(context) }
 
         // Once for all subscriptions, so the broker can use the preferred path.
         waitForUserService()
@@ -511,6 +609,77 @@ object ConfigReapplier {
             tracker.begin()
             mainHandler.post { applyOnMain(context, candidate, reason, tracker) }
         }
+        return ReapplyState.WAITING
+    }
+
+    /**
+     * Adds overrides that are live but not stored, e.g. made with a version that did not record
+     * them. Values already stored are never touched.
+     */
+    private fun importLiveOverrides(
+        context: Context,
+        active: Collection<SubscriptionInfo>,
+    ) {
+        try {
+            waitForUserService()
+            val service = PrivilegedServiceClient.service
+            if (service == null) {
+                ReapplyLog.add(context, "Could not look for unrecorded settings: helper not connected")
+                return
+            }
+            val keysByPhone = OverrideDump.overriddenKeys(dumpCarrierConfig(service))
+            for (info in active) {
+                val subId = info.subscriptionId
+                val keys = keysByPhone[info.simSlotIndex].orEmpty()
+                if (keys.isEmpty() || isBeingChanged(subId)) continue
+                val stored = readStored(context, subId).orEmpty()
+                val live = SubscriptionModer(context, subId).configSnapshot() ?: continue
+
+                @Suppress("DEPRECATION")
+                val missing = keys.filter { it !in stored }.associateWith { live.get(it) }
+                val merged = OverrideSet.merge(stored, missing)
+                if (merged.size == stored.size) continue
+                saveStored(context, subId, merged)
+                recordIdentityIfMissing(context, subId)
+                ReapplyLog.add(context, "SIM $subId: remembered ${merged.size - stored.size} settings that were active but not recorded")
+            }
+            updateReceiverState(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to import live overrides", e)
+            ReapplyLog.add(context, "Could not look for unrecorded settings: $e")
+        }
+    }
+
+    private fun dumpCarrierConfig(service: IPrivilegedService): String {
+        val (readEnd, writeEnd) = ParcelFileDescriptor.createPipe()
+        var text = ""
+        val reader =
+            thread(name = "CarrierConfigDump", isDaemon = true) {
+                try {
+                    text = ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { it.readBytes().toString(Charsets.UTF_8) }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to read the carrier config dump", e)
+                }
+            }
+        try {
+            service.collectDiagnostics(DiagnosticsProtocol.SOURCE_CARRIER_CONFIG, writeEnd)
+        } finally {
+            writeEnd.close()
+        }
+        reader.join()
+        return text
+    }
+
+    private fun scheduleRetry(
+        context: Context,
+        delayMs: Long,
+    ) {
+        // One pending retry is enough: it checks every subscription.
+        if (!retryPending.compareAndSet(false, true)) return
+        mainHandler.postDelayed({
+            retryPending.set(false)
+            requestReapply(context, "retry")
+        }, delayMs)
     }
 
     private fun applyOnMain(
@@ -527,16 +696,22 @@ object ConfigReapplier {
             tracker.end()
             return
         }
+        ReapplyLog.add(context, "SIM $subId: restoring ${candidate.bundle.size()} settings ($reason); missing: ${candidate.mismatched}")
         Log.i(TAG, "Re-applying ${candidate.bundle.size()} overrides of subId $subId ($reason); differing: ${candidate.mismatched}")
         try {
             candidate.moder.reapplyOverrides(candidate.bundle) { error ->
                 if (error != null) {
-                    Log.w(TAG, "Re-applying the overrides of subId $subId failed: $error")
+                    ReapplyLog.add(context, "SIM $subId: restoring failed: $error")
                 }
                 revision.intValue++
                 // Confirms the re-apply stuck (which resets the guard), even when no later
                 // broadcast arrives.
-                mainHandler.postDelayed({ requestReapply(context, "check after re-apply") }, VERIFY_DELAY_MS)
+                mainHandler.postDelayed({
+                    requestReapply(context, "check after re-apply") {
+                        // Only now has the phone process merged the values: refresh open pages again.
+                        mainHandler.post { revision.intValue++ }
+                    }
+                }, VERIFY_DELAY_MS)
                 tracker.end()
             }
             candidate.moder.restartIMSRegistration()
@@ -552,6 +727,8 @@ object ConfigReapplier {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(USER_SERVICE_WAIT_MS)
         while (PrivilegedServiceClient.service == null && System.nanoTime() < deadline) {
             Thread.sleep(USER_SERVICE_POLL_MS)
+            // Asks again when an earlier request got lost.
+            PrivilegedServiceClient.ensureBound()
         }
     }
 }
@@ -577,6 +754,15 @@ class ConfigReapplyReceiver : BroadcastReceiver() {
             -> {
                 // Held until the re-apply (not just the check) finished, so the process is not
                 // cached and frozen halfway through a broker run.
+                if (intent.action != CarrierConfigManager.ACTION_CARRIER_CONFIG_CHANGED) {
+                    ReapplyLog.add(context, "Received ${intent.action?.substringAfterLast('.')}")
+                    // Android 15+ refuses a short service started from BOOT_COMPLETED. There the
+                    // service starts once Shizuku is up and something has to be restored.
+                    val afterBoot = intent.action == Intent.ACTION_BOOT_COMPLETED
+                    if (!afterBoot || Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        ConfigReapplier.onRestoreNeeded(context)
+                    }
+                }
                 val pending = goAsync()
                 val finished = AtomicBoolean(false)
                 val finish = { if (finished.compareAndSet(false, true)) pending.finish() }

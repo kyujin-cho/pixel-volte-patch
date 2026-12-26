@@ -141,4 +141,10 @@
   <string name="report_save_failed">レポートを保存できませんでした</string>
   <string name="no_app_to_open">この操作を処理できるアプリがありません</string>
   <string name="report_not_found">このレポートはすでに存在しません。</string>
+    <string name="reapply_running">ネットワーク設定を復元中</string>
+    <string name="reapply_channel">再起動後の復元</string>
+    <string name="reapply_log">復元ログ</string>
+    <string name="reapply_log_empty">まだ記録がありません</string>
+    <string name="reapply_log_copy">コピー</string>
+    <string name="reapply_log_close">閉じる</string>
 </resources>

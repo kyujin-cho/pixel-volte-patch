@@ -141,4 +141,10 @@
     <string name="report_save_failed">Failed to save report</string>
     <string name="no_app_to_open">No app available for this action</string>
     <string name="report_not_found">Report not found.</string>
+    <string name="reapply_running">Restoring network settings</string>
+    <string name="reapply_channel">Restore after reboot</string>
+    <string name="reapply_log">Restore log</string>
+    <string name="reapply_log_empty">Nothing recorded yet</string>
+    <string name="reapply_log_copy">Copy</string>
+    <string name="reapply_log_close">Close</string>
 </resources>

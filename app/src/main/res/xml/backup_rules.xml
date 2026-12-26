@@ -9,5 +9,6 @@
     <exclude domain="file" path="crash-pending/" />
     <exclude domain="sharedpref" path="crash_reports.xml" />
     <exclude domain="file" path="overrides/" />
+    <exclude domain="file" path="reapply-log.txt" />
     <exclude domain="sharedpref" path="config_reapply_guard.xml" />
 </full-backup-content>

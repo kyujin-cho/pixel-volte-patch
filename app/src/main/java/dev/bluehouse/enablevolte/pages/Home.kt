@@ -1,8 +1,11 @@
 package dev.bluehouse.enablevolte.pages
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.telephony.SubscriptionInfo
 import android.util.Log
 import androidx.annotation.StringRes
@@ -10,8 +13,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +34,7 @@ import dev.bluehouse.enablevolte.BuildConfig
 import dev.bluehouse.enablevolte.CarrierModer
 import dev.bluehouse.enablevolte.R
 import dev.bluehouse.enablevolte.REPORTS_ROUTE
+import dev.bluehouse.enablevolte.ReapplyLog
 import dev.bluehouse.enablevolte.ShizukuStatus
 import dev.bluehouse.enablevolte.SubscriptionModer
 import dev.bluehouse.enablevolte.UpdateChannel
@@ -231,5 +237,41 @@ fun Home(navController: NavController) {
         ) {
             navController.navigate(REPORTS_ROUTE)
         }
+        ReapplyLogView()
     }
+}
+
+@Suppress("ktlint:standard:function-naming")
+@Composable
+private fun ReapplyLogView() {
+    val context = LocalContext.current
+    val revision = ReapplyLog.revision.intValue
+    var lines by remember { mutableStateOf(listOf<String>()) }
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(revision) {
+        lines = withContext(Dispatchers.IO) { ReapplyLog.read(context) }
+    }
+    ClickablePropertyView(
+        label = stringResource(R.string.reapply_log),
+        value = lines.lastOrNull() ?: stringResource(R.string.reapply_log_empty),
+    ) { open = true }
+    if (!open) return
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.reapply_log)) },
+        text = {
+            Text(
+                text = lines.asReversed().joinToString("\n\n"),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val text = "Pixel IMS ${BuildConfig.VERSION_NAME}, ${Build.MODEL}, ${Build.DISPLAY}\n" + lines.joinToString("\n")
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Pixel IMS", text))
+            }) { Text(stringResource(R.string.reapply_log_copy)) }
+        },
+        dismissButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.reapply_log_close)) } },
+    )
 }

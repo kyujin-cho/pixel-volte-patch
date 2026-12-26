@@ -5,6 +5,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <instrumentation
         android:name="dev.bluehouse.enablevolte.BrokerInstrumentation"
         android:targetPackage="dev.bluehouse.enablevolte"/>
@@ -82,6 +83,11 @@
             <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
         </service>
 
+        <!-- Keeps the process awake for a short while after boot, until the overrides are back. -->
+        <service
+            android:name=".ReapplyService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
         <!-- Re-applies stored carrier config overrides; ConfigReapplier enables it only while
              overrides are stored. -->
         <receiver
